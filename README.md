@@ -96,6 +96,15 @@ Channel Free can play short video files of your own between programs, the way a 
 | Fright Night | Horror, plus Halloween episodes in October |
 | Kids Classics | Family and animated movies with kids' ratings |
 
+### Time Machine
+
+One more built-in channel, off until you turn it on in the channel editor: **Time Machine** plays every show in your library, but only the episodes first aired in a five-year window. The window moves forward one year at the start of each month and the years are part of the channel's name in the guide ("Time Machine 1990–1994", then "Time Machine 1991–1995" the month after). When the window reaches the current year it starts over.
+
+- Long-running shows come up more often than short ones, but not in proportion (a show's share grows with the square root of its episodes in the window), so one big show doesn't take the channel over.
+- Episodes without a first-aired date are never played on this channel.
+- The month changes by the server's clock; the next six hours of the guide are kept, the rest is re-planned for the new years.
+- Three settings in the plugin's XML (`TimeMachineFirstYear`, default 1990; `TimeMachineYears`, default 5; `TimeMachineStartMonth`, filled in with the month you first run it, e.g. `2026-12`) set where it starts and how wide the window is.
+
 There's also one **genre channel** for every genre with 15+ movies and one **network channel** for every network with 4+ shows. You can create your own channels too. Everything can be renamed and renumbered.
 
 ## Playback and hardware

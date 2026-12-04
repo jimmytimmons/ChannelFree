@@ -128,6 +128,16 @@ public static class ChannelScheduler
                             weights = ChannelRules.RankWeights(ranked);
                         }
 
+                        if (weights is null && def.Years is { } years)
+                        {
+                            // A show's share grows with the square root of its episodes in the window: long runs
+                            // are on more often without taking the channel over, short runs don't repeat all day.
+                            var idx = _index;
+                            weights = pool.Where(u => u.IsSeries).ToDictionary(
+                                u => u.Id,
+                                u => Math.Sqrt(Math.Max(1, EpisodesOf(idx, u.Id, years).Count)));
+                        }
+
                         return new QuasiChannel(def, pool, ChannelRules.InOrder(def, Config), o?.EpisodesInARow ?? 1, perShow, weights);
                     })
                     .Where(c => c.Pool.Count > 0)
@@ -141,6 +151,17 @@ public static class ChannelScheduler
     }
 
     /// <summary>Force a rebuild on next access (after library or editor changes).</summary>
+    /// <summary>A show's playable episodes, limited to the years a channel is restricted to (null = all).</summary>
+    private static IReadOnlyList<MediaBrowser.Controller.Entities.TV.Episode> EpisodesOf(LibraryIndex index, Guid seriesId, (int From, int To)? years)
+    {
+        if (!index.EpisodesBySeries.TryGetValue(seriesId, out var eps))
+        {
+            return Array.Empty<MediaBrowser.Controller.Entities.TV.Episode>();
+        }
+
+        return years is { } w ? eps.Where(e => TimeMachine.InWindow(e.PremiereDate, w)).ToList() : eps;
+    }
+
     public static void Invalidate()
     {
         lock (Gate)
@@ -320,11 +341,12 @@ public static class ChannelScheduler
     private static string Signature(QuasiChannel channel)
     {
         var parts = channel.Pool
-            .Select(u => u.IsSeries && _index!.EpisodesBySeries.TryGetValue(u.Id, out var eps) ? $"{u.Id:N}:{eps.Count}" : u.Id.ToString("N"))
+            .Select(u => u.IsSeries && _index!.EpisodesBySeries.ContainsKey(u.Id) ? $"{u.Id:N}:{EpisodesOf(_index, u.Id, channel.Def.Years).Count}" : u.Id.ToString("N"))
             .OrderBy(x => x, StringComparer.Ordinal);
         var joined = string.Join(",", parts) + $"|{channel.InOrder}|{channel.InARow}|" + (channel.Weights is null ? "-" : string.Join(",", channel.Weights.OrderByDescending(k => k.Value).Select(k => k.Key.ToString("N"))))
             + $"|b{Config.ShowBumpers}:{Config.BumperSeconds}|c{Config.TrimCredits}:{Config.CreditsKeepSecondsTv}:{Config.CreditsKeepSecondsMovie}"
-            + Clips.Signature(channel.Def.Key, Config);
+            + Clips.Signature(channel.Def.Key, Config)
+            + (channel.Def.Years is { } w2 ? $"|y{w2.From}-{w2.To}" : string.Empty);
         return Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(joined)));
     }
 
@@ -472,7 +494,7 @@ public static class ChannelScheduler
             pick = fallback.OrderBy(u => state.LastAired.TryGetValue(u.Id.ToString("N"), out var t) ? t : DateTime.MinValue).First();
         }
 
-        var itemIds = pick.IsSeries ? DrawEpisodeBlock(state, pick.Id, channel.BlockFor(pick.Id)) : new List<Guid> { pick.Id };
+        var itemIds = pick.IsSeries ? DrawEpisodeBlock(state, pick.Id, channel.BlockFor(pick.Id), channel.Def.Years) : new List<Guid> { pick.Id };
 
         state.Recent.Add(pick.Id);
         if (state.Recent.Count > 20)
@@ -613,9 +635,9 @@ public static class ChannelScheduler
 
         foreach (var (unit, item) in units)
         {
-            if (unit.IsSeries && _index!.EpisodesBySeries.TryGetValue(unit.Id, out var eps))
+            if (unit.IsSeries && _index!.EpisodesBySeries.ContainsKey(unit.Id))
             {
-                list.AddRange(eps
+                list.AddRange(EpisodesOf(_index, unit.Id, channel.Def.Years)
                     .Where(e => (e.ParentIndexNumber ?? 1) > 0) // skip specials
                     .OrderBy(e => e.ParentIndexNumber ?? 1)
                     .ThenBy(e => e.IndexNumber ?? int.MaxValue)
@@ -643,10 +665,10 @@ public static class ChannelScheduler
     /// Shuffle-deck per show (every episode airs before repeats), but play <paramref name="inARow"/> consecutive
     /// episodes from where the draw lands. Multi-part episodes ("Part 1/2", "(1)/(2)") are always kept together.
     /// </summary>
-    private static List<Guid> DrawEpisodeBlock(ChannelState state, Guid seriesId, int inARow)
+    private static List<Guid> DrawEpisodeBlock(ChannelState state, Guid seriesId, int inARow, (int From, int To)? years = null)
     {
         var key = seriesId.ToString("N");
-        var ordered = (_index!.EpisodesBySeries.TryGetValue(seriesId, out var eps) ? eps : Array.Empty<MediaBrowser.Controller.Entities.TV.Episode>())
+        var ordered = EpisodesOf(_index!, seriesId, years)
             .OrderBy(e => (e.ParentIndexNumber ?? 1) == 0 ? int.MaxValue : e.ParentIndexNumber ?? 1) // specials last
             .ThenBy(e => e.IndexNumber ?? int.MaxValue)
             .ToList();
@@ -661,10 +683,10 @@ public static class ChannelScheduler
             state.Decks[key] = deck;
         }
 
-        deck.RemoveAll(id => !_index.Playable.ContainsKey(id));
-
         // New episodes since last time join the current shuffle right away.
         var allIds = ordered.Select(e => e.Id).ToList();
+        var allowed = allIds.ToHashSet();
+        deck.RemoveAll(id => !_index.Playable.ContainsKey(id) || (years is not null && !allowed.Contains(id)));
         if (state.Known.TryGetValue(key, out var known) && deck.Count > 0)
         {
             var knownSet = known.ToHashSet();

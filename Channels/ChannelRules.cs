@@ -17,7 +17,11 @@ public enum ChannelKind
 }
 
 /// <summary>A channel definition: key, display name, number and the rule that picks its content.</summary>
-public sealed record ChannelDef(string Key, string Name, int Number, Func<LibraryIndex, IEnumerable<Unit>> Rule, ChannelKind Kind = ChannelKind.Core);
+public sealed record ChannelDef(string Key, string Name, int Number, Func<LibraryIndex, IEnumerable<Unit>> Rule, ChannelKind Kind = ChannelKind.Core)
+{
+    /// <summary>Only episodes first aired in these years play (the Time Machine channel); null = everything.</summary>
+    public (int From, int To)? Years { get; init; }
+}
 
 /// <summary>The core channel lineup and the metadata rules behind each one (see Spec §3).</summary>
 public static class ChannelRules
@@ -102,6 +106,17 @@ public static class ChannelRules
             defs.Add(new ChannelDef("net-" + Slug(network), network, 301 + i, x => Shows(x, s => Has(s.Studios, network), network), ChannelKind.Network));
         }
 
+        // Time Machine: every show, only the episodes first aired in a window of years that moves forward each month.
+        var window = TimeMachine.Window(cfg, DateTime.Now);
+        defs.Add(new ChannelDef(
+            TimeMachine.Key,
+            "Time Machine",
+            109,
+            x => x.Series
+                .Where(s => x.EpisodesBySeries.TryGetValue(s.Id, out var eps) && eps.Any(e => TimeMachine.InWindow(e.PremiereDate, window)))
+                .Select(s => new Unit(s.Id, true, "Aired " + TimeMachine.Label(window))))
+            { Years = window });
+
         // Your channels: content comes only from what you add.
         defs.AddRange(cfg.CustomChannels.Select(c => new ChannelDef(c.Key, c.Name, c.Number, _ => Enumerable.Empty<Unit>(), ChannelKind.Custom)));
 
@@ -109,7 +124,10 @@ public static class ChannelRules
         return defs.Select(d =>
         {
             var o = Override(cfg, d.Key);
-            return o is null ? d : d with { Name = string.IsNullOrWhiteSpace(o.Name) ? d.Name : o.Name!, Number = o.Number ?? d.Number };
+            var named = o is null ? d : d with { Name = string.IsNullOrWhiteSpace(o.Name) ? d.Name : o.Name!, Number = o.Number ?? d.Number };
+
+            // The years on air are part of the name, so the guide says what month it is in the machine.
+            return named.Years is { } w ? named with { Name = named.Name + " " + TimeMachine.Label(w) } : named;
         }).ToList();
     }
 
@@ -194,7 +212,7 @@ public static class ChannelRules
     }
 
     public static bool IsEnabled(ChannelDef def, PluginConfiguration cfg)
-        => Override(cfg, def.Key)?.Enabled ?? def.Kind is ChannelKind.Core or ChannelKind.Custom;
+        => Override(cfg, def.Key)?.Enabled ?? (def.Years is null && def.Kind is ChannelKind.Core or ChannelKind.Custom);
 
     public static bool InOrder(ChannelDef def, PluginConfiguration cfg)
         => string.Equals(Override(cfg, def.Key)?.Order, "inorder", StringComparison.OrdinalIgnoreCase);

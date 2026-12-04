@@ -37,6 +37,15 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>False on a fresh install until the starter lineup has been picked from the library.</summary>
     public bool StarterLineupDone { get; set; }
 
+    /// <summary>Time Machine channel: first year of the window when it starts (and after it wraps around).</summary>
+    public int TimeMachineFirstYear { get; set; } = 1990;
+
+    /// <summary>Time Machine channel: how many years of television are on air at once.</summary>
+    public int TimeMachineYears { get; set; } = 5;
+
+    /// <summary>Time Machine channel: the month ("2026-12") the window was at its first year. Empty = set when first used.</summary>
+    public string TimeMachineStartMonth { get; set; } = string.Empty;
+
     /// <summary>Channels you created yourself.</summary>
     public List<CustomChannel> CustomChannels { get; set; } = new();
 
