@@ -709,8 +709,12 @@ public static class ChannelScheduler
             first = 0;
         }
 
-        // Landed on a "Part 2"? Start at its Part 1 instead.
-        while (first > 0 && PartTwoPlus.IsMatch(ordered[first].Name ?? string.Empty))
+        // Landed on a "Part 2"? Start at its Part 1 instead. Only when the episode before it is part of the same
+        // story: a double-length file named "Title (1) / Title (2)" is whole by itself, and stepping back from it
+        // would return its neighbour forever without ever taking the drawn episode out of the deck.
+        var landed = ordered[first].Id;
+        static bool IsPart(string? name) => PartOne.IsMatch(name ?? string.Empty) || PartTwoPlus.IsMatch(name ?? string.Empty);
+        while (first > 0 && PartTwoPlus.IsMatch(ordered[first].Name ?? string.Empty) && !PartOne.IsMatch(ordered[first].Name ?? string.Empty) && IsPart(ordered[first - 1].Name))
         {
             first--;
         }
@@ -741,6 +745,8 @@ public static class ChannelScheduler
         {
             deck.Remove(id);
         }
+
+        deck.Remove(landed); // whatever the block ended up holding, the draw itself is always used up
 
         return block;
     }
