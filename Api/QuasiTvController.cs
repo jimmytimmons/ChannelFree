@@ -395,8 +395,17 @@ public class QuasiTvController : ControllerBase
                 {
                     if (clipRun)
                     {
-                        _logger.LogWarning("QuasiTV: clip {Clip} failed on {Channel}; skipping it for this stream", clip!.Path, channel.Name);
-                        badClips.Add(clip.Path);
+                        // Joining in a clip's last moments is naturally a very short run; only a clip that had time to play counts as broken.
+                        if (remaining > TimeSpan.FromSeconds(2))
+                        {
+                            _logger.LogWarning("QuasiTV: clip {Clip} failed on {Channel}; skipping it for this stream", clip!.Path, channel.Name);
+                            badClips.Add(clip.Path);
+                        }
+                        else
+                        {
+                            await Task.Delay(200, ct).ConfigureAwait(false);
+                        }
+
                         continue;
                     }
 
