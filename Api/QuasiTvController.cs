@@ -640,7 +640,9 @@ public class QuasiTvController : ControllerBase
     {
         try
         {
-            var audio = item.GetMediaStreams().Where(m => m.Type == MediaStreamType.Audio).OrderBy(m => m.Index).ToList();
+            // Jellyfin's stream numbers also count sidecar files (an external .srt comes first and shifts everything),
+            // so tracks are addressed by their position among the file's own audio tracks ("0:a:1"), not by that number.
+            var audio = item.GetMediaStreams().Where(m => m.Type == MediaStreamType.Audio && !m.IsExternal).OrderBy(m => m.Index).ToList();
             if (audio.Count <= 1)
             {
                 return "0:a:0?";
@@ -654,12 +656,12 @@ public class QuasiTvController : ControllerBase
                 var hit = audio.FirstOrDefault(m => !Commentary(m) && string.Equals(m.Language, lang, StringComparison.OrdinalIgnoreCase));
                 if (hit is not null)
                 {
-                    return "0:" + hit.Index.ToString(CultureInfo.InvariantCulture);
+                    return "0:a:" + audio.IndexOf(hit).ToString(CultureInfo.InvariantCulture) + "?";
                 }
             }
 
             var pick = audio.FirstOrDefault(m => m.IsDefault && !Commentary(m)) ?? audio[0];
-            return "0:" + pick.Index.ToString(CultureInfo.InvariantCulture);
+            return "0:a:" + audio.IndexOf(pick).ToString(CultureInfo.InvariantCulture) + "?";
         }
         catch (Exception ex)
         {
