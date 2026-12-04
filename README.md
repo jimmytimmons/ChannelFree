@@ -73,6 +73,7 @@ Channel Free can play short video files of your own between programs, the way a 
 - A channel's key is the last part of its guide id: `quasi-`**`key`** (see the M3U link under **Setup & settings**).
 - Clips need a picture and a sound track. Any format ffmpeg reads works; they are re-encoded like everything else on the channel.
 - The same ident (or the same commercials) never plays twice in a row when there's more than one to pick from.
+- On a channel that is a single show, the clips play between its episodes (there is never a "new show" moment there).
 - The order at the start of a program is: ident, commercials, "Up Next" bumper, program. The guide shows the program starting when the ident starts.
 - Switches under **Setup & settings → Station idents & commercials**: idents on or off (on by default; nothing plays while the folders are empty), skip the "Up Next" bumper when an ident plays, commercials on or off (off by default) and how many per break, and whether to also play them between episodes of the same show.
 - After adding or removing clips, click **↻ Rebuild all** to see the change right away. Otherwise the next few hours stay as planned and the clips show up after that.

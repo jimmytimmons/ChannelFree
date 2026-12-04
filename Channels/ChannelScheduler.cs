@@ -549,7 +549,9 @@ public static class ChannelScheduler
             : 0;
 
         // Your own clips go in front of the bumper, at the same moments (and between episodes too, if asked).
-        var clips = newTitle || (prevUnit is not null && Config.BreaksBetweenEpisodes) ? PickClips(channel, state) : null;
+        // A one-show channel never has a "new title" moment, so there the clips go between its episodes.
+        var between = prevUnit is not null && (Config.BreaksBetweenEpisodes || channel.Pool.Count == 1);
+        var clips = newTitle || between ? PickClips(channel, state) : null;
         if (Config.IdentReplacesBumper && clips?.Any(c => c.Kind == "ident") == true)
         {
             bumper = 0;
