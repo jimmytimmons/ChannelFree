@@ -25,7 +25,7 @@ public sealed class Startup : IHostedService
         _paths = paths;
         _logger = logger;
         Credits.Init(segments, chapters, logger);
-        Clips.Init(encoder.ProbePath, logger);
+        Clips.Init(() => encoder.ProbePath, logger);
     }
 
     public Task StartAsync(CancellationToken cancellationToken)

@@ -37,14 +37,15 @@ public static class Clips
     private static readonly object Gate = new();
     private static readonly Dictionary<string, (DateTime At, List<Clip> Clips)> Listed = new(StringComparer.Ordinal);
     private static Dictionary<string, Probed>? _probed;
-    private static string? _ffprobe;
+    private static Func<string?>? _ffprobe;
     private static ILogger? _logger;
 
     public static string IdentsDir => System.IO.Path.Combine(ChannelScheduler.BaseDir(), "idents");
 
     public static string CommercialsDir => System.IO.Path.Combine(ChannelScheduler.BaseDir(), "commercials");
 
-    public static void Init(string? ffprobePath, ILogger logger)
+    /// <param name="ffprobePath">Asked each time: Jellyfin only knows its ffprobe path once startup has finished.</param>
+    public static void Init(Func<string?> ffprobePath, ILogger logger)
     {
         _ffprobe = ffprobePath;
         _logger = logger;
@@ -134,12 +135,13 @@ public static class Clips
             return p.Ticks;
         }
 
-        if (string.IsNullOrEmpty(_ffprobe))
+        var ffprobe = _ffprobe?.Invoke();
+        if (string.IsNullOrEmpty(ffprobe))
         {
-            return 0; // not started yet: don't cache a miss
+            return 0; // Jellyfin is still starting: don't cache a miss
         }
 
-        var ticks = Probe(file);
+        var ticks = Probe(ffprobe, file);
         _probed[file] = new Probed { Size = info.Length, Modified = info.LastWriteTimeUtc.Ticks, Ticks = ticks };
         foreach (var gone in _probed.Keys.Where(k => !File.Exists(k)).ToList())
         {
@@ -158,11 +160,11 @@ public static class Clips
         return ticks;
     }
 
-    private static long Probe(string file)
+    private static long Probe(string ffprobe, string file)
     {
         try
         {
-            var psi = new ProcessStartInfo(_ffprobe!) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            var psi = new ProcessStartInfo(ffprobe) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
             foreach (var a in new[] { "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", file })
             {
                 psi.ArgumentList.Add(a);
