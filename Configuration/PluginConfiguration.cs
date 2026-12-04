@@ -81,6 +81,23 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Stinger volume change in dB (negative = quieter).</summary>
     public int BumperVolumeDb { get; set; } = -14;
 
+    // ---- idents and commercials (0.9.6): your own clips, see Channels/Clips.cs for the folders
+
+    /// <summary>Play a station ident from CablePackage/idents before a new show or movie (does nothing while the folder is empty).</summary>
+    public bool ShowIdents { get; set; } = true;
+
+    /// <summary>Skip the "Up Next" bumper when an ident plays.</summary>
+    public bool IdentReplacesBumper { get; set; }
+
+    /// <summary>Play commercials after the ident, on channels that have a CablePackage/commercials/{channel key} folder.</summary>
+    public bool ShowCommercials { get; set; }
+
+    /// <summary>Commercials per break (1-6).</summary>
+    public int CommercialsPerBreak { get; set; } = 2;
+
+    /// <summary>Idents / commercials also between episodes of the same show.</summary>
+    public bool BreaksBetweenEpisodes { get; set; }
+
     // ---- web / LG remote (0.8)
 
     /// <summary>Web + LG: first Down press on a channel shows a mini info banner; the next press opens the normal controls.</summary>
