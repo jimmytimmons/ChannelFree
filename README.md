@@ -78,6 +78,16 @@ Channel Free can play short video files of your own between programs, the way a 
 - Switches under **Setup & settings → Station idents & commercials**: idents on or off (on by default; nothing plays while the folders are empty), skip the "Up Next" bumper when an ident plays, commercials on or off (off by default) and how many per break, and whether to also play them between episodes of the same show.
 - After adding or removing clips, click **↻ Rebuild all** to see the change right away. Otherwise the next few hours stay as planned and the clips show up after that.
 
+**Film pre-rolls (your own clip before a movie):**
+
+Separate from the channels: when someone plays a movie from the library, Channel Free can have Jellyfin play one of your clips first, like a cinema's "feature presentation" card. Off by default.
+
+- Jellyfin only plays pre-rolls that are library items, so the clips need a library of their own: make a folder, put the clips in it, and add it as a library (type "Home videos and photos" works; turn its metadata downloaders off).
+- Every viewer needs access to that library, or they get no pre-roll. To keep it off people's home screens, hide it per user (user settings → Home → uncheck it under "Display"), don't take the access away.
+- There is no switch on the settings page yet. Set these in the plugin's configuration (Dashboard → API, `POST /Plugins/5490ddb4bf7148aba53c09045405062e/Configuration`): `FilmPrerolls` true, `FilmPrerollFolder` the folder as Jellyfin sees it, and optionally `FilmPrerollUsers`, a comma-separated list of user names to limit it to (empty = everyone; handy for trying it on yourself first).
+- One clip is picked at random per movie, never the same one twice in a row. Episodes never get one, and neither do the channels.
+- It works on clients that ask the server for intros ("cinema mode"): the web client and the official TV apps do; some third-party apps don't, and viewers can switch cinema mode off in their own playback settings.
+
 **Tags you can add in Jellyfin's metadata editor:**
 - `cable:<channel key>` adds a title to a channel.
 - `cable:exclude` keeps a title off every channel.
