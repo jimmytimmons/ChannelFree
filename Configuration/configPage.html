@@ -195,7 +195,7 @@
                         <h2 style="margin:0;" class="cf-grow">Your package</h2>
                         <input id="QuasiNewName" class="cf-in" type="text" placeholder="New channel name" />
                         <button class="cf-btn primary" id="QuasiCreate" type="button">+ New channel</button>
-                        <button class="cf-btn" id="QuasiRebuildAll" type="button" title="Re-plan every channel after what's on now (picks up bumpers, credit markers, settings)">↻ Rebuild all</button>
+                        <button class="cf-btn" id="QuasiRebuildAll" type="button" title="Re-plan every channel after what's on now (picks up bumpers, idents, credit markers, settings)">↻ Rebuild all</button>
                     </div>
                     <p class="cf-hint">Your package is every channel you get. Flip one on to put it in the TV guide. Genre (201+) and network (301+) channels are built from your library and start off.</p>
                     <div id="QuasiChannelList">Loading…</div>
@@ -237,6 +237,14 @@
                             <div class="inputContainer"><input is="emby-input" type="number" id="BumperSeconds" min="2" max="15" label="Bumper length (seconds)" /></div>
                             <div class="inputContainer"><input is="emby-input" type="number" id="BumperVolumeDb" min="-40" max="6" label="Stinger volume (dB, negative = quieter)" /></div>
                             <p class="cf-hint">Your own stingers: put audio files in <code>config/plugins/configurations/CablePackage/bumper-sounds/</code> — one is picked at random.</p>
+
+                            <h3>Station idents &amp; commercials</h3>
+                            <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowIdents" /><span>Play one of your own station idents before a new show or movie</span></label></div>
+                            <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="IdentReplacesBumper" /><span>When an ident plays, skip the "Up Next" bumper</span></label></div>
+                            <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowCommercials" /><span>Play commercials after the ident (only on channels you've given commercials)</span></label></div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="CommercialsPerBreak" min="1" max="6" label="Commercials per break" /></div>
+                            <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="BreaksBetweenEpisodes" /><span>Also play them between episodes of the same show</span></label></div>
+                            <p class="cf-hint">These are short video files of your own (with sound). Idents for every channel go in <code>config/plugins/configurations/CablePackage/idents/</code>; idents for one channel go in a folder inside it named after the channel's key, and are used instead. Commercials go in <code>CablePackage/commercials/&lt;channel key&gt;/</code> — a channel without that folder never gets any. A channel's key is the last part of its guide id (<code>quasi-<b>key</b></code>). Nothing plays while the folders are empty. After adding files, click <b>↻ Rebuild all</b> to see them right away; otherwise they start showing up a few hours from now.</p>
 
                             <h3>Web &amp; LG</h3>
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="DownArrowBanner" /><span>First Down press on a channel shows a mini info banner; press again for the normal controls</span></label></div>
@@ -1081,6 +1089,11 @@
                         $('#ShowBumpers').checked = config.ShowBumpers;
                         $('#BumperSeconds').value = config.BumperSeconds;
                         $('#BumperVolumeDb').value = config.BumperVolumeDb;
+                        $('#ShowIdents').checked = config.ShowIdents;
+                        $('#IdentReplacesBumper').checked = config.IdentReplacesBumper;
+                        $('#ShowCommercials').checked = config.ShowCommercials;
+                        $('#CommercialsPerBreak').value = config.CommercialsPerBreak;
+                        $('#BreaksBetweenEpisodes').checked = config.BreaksBetweenEpisodes;
                         $('#DownArrowBanner').checked = config.DownArrowBanner;
                         showUrls(config);
                         Dashboard.hideLoadingMsg();
@@ -1113,6 +1126,11 @@
                         config.BumperSeconds = parseInt($('#BumperSeconds').value, 10) || 5;
                         var bv = parseInt($('#BumperVolumeDb').value, 10);
                         config.BumperVolumeDb = isNaN(bv) ? -14 : bv;
+                        config.ShowIdents = $('#ShowIdents').checked;
+                        config.IdentReplacesBumper = $('#IdentReplacesBumper').checked;
+                        config.ShowCommercials = $('#ShowCommercials').checked;
+                        config.CommercialsPerBreak = Math.min(6, Math.max(1, parseInt($('#CommercialsPerBreak').value, 10) || 2));
+                        config.BreaksBetweenEpisodes = $('#BreaksBetweenEpisodes').checked;
                         config.DownArrowBanner = $('#DownArrowBanner').checked;
                         ApiClient.updatePluginConfiguration(pluginId, config).then(function (result) {
                             showUrls(config);

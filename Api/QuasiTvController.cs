@@ -282,6 +282,7 @@ public class QuasiTvController : ControllerBase
         var quickExits = 0;
         var useHw = Config.UseHardwareEncoding && System.IO.File.Exists(Config.VaapiDevice);
         var bumperBroken = false;
+        var badClips = new HashSet<string>(StringComparer.Ordinal);
 
         try
         {
@@ -302,9 +303,12 @@ public class QuasiTvController : ControllerBase
                 }
 
                 var offset = now - slot.StartUtc;
-                var inBumper = offset < slot.Bumper;
-                var itemOffset = inBumper ? TimeSpan.Zero : offset - slot.Bumper;
-                var remaining = inBumper ? slot.Bumper - offset : slot.Play - itemOffset;
+                // A slot is: clips from disk (ident, commercials), then the bumper, then the item.
+                var clip = slot.ClipAt(offset, out var clipOffset);
+                var preRoll = slot.ClipsLength + slot.Bumper;
+                var inBumper = clip is null && offset < preRoll;
+                var itemOffset = offset < preRoll ? TimeSpan.Zero : offset - preRoll;
+                var remaining = clip is not null ? clip.Length - clipOffset : inBumper ? preRoll - offset : slot.Play - itemOffset;
                 if (remaining < TimeSpan.FromMilliseconds(300))
                 {
                     await Task.Delay(remaining > TimeSpan.Zero ? remaining : TimeSpan.FromMilliseconds(50), ct).ConfigureAwait(false);
@@ -317,13 +321,21 @@ public class QuasiTvController : ControllerBase
                 var started = DateTime.UtcNow;
                 var banner = string.Empty;
                 var bumperRun = false;
+                var clipRun = false;
 
                 try
                 {
+                    if (clip is not null && !badClips.Contains(clip.Path) && System.IO.File.Exists(clip.Path))
+                    {
+                        clipRun = true;
+                        _logger.LogInformation("QuasiTV: {Channel} {Kind} -> {Clip}", channel.Name, clip.Kind, Path.GetFileName(clip.Path));
+                        await RunFfmpeg(clip.Path, "0:a:0?", clipOffset, null, streamSeconds, useHw, string.Empty, run.Token).ConfigureAwait(false);
+                    }
+
                     if (inBumper && !bumperBroken)
                     {
                         showBanner = false; // the bumper already says what's on
-                        var bumperArgs = Bumper.Build(channel, slot, offset, Math.Clamp(Config.MaxHeight, 360, 1080), Path.Combine(workDir, "bumper"), out _);
+                        var bumperArgs = Bumper.Build(channel, slot, offset - slot.ClipsLength, Math.Clamp(Config.MaxHeight, 360, 1080), Path.Combine(workDir, "bumper"), out _);
                         if (bumperArgs is not null)
                         {
                             bumperRun = true;
@@ -332,11 +344,11 @@ public class QuasiTvController : ControllerBase
                         }
                     }
 
-                    if (!bumperRun)
+                    if (!bumperRun && !clipRun)
                     {
-                        if (inBumper)
+                        if (inBumper || clip is not null)
                         {
-                            // Bumper unavailable: hold on the previous frame until the program starts.
+                            // Bumper / clip unavailable: hold on the previous frame until the next part starts.
                             await Task.Delay(remaining, run.Token).ConfigureAwait(false);
                         }
                         else
@@ -381,6 +393,22 @@ public class QuasiTvController : ControllerBase
                 var expectedMin = TimeSpan.FromSeconds(Math.Min(3, remaining.TotalSeconds * 0.5));
                 if (ran < expectedMin)
                 {
+                    if (clipRun)
+                    {
+                        // Joining in a clip's last moments is naturally a very short run; only a clip that had time to play counts as broken.
+                        if (remaining > TimeSpan.FromSeconds(2))
+                        {
+                            _logger.LogWarning("QuasiTV: clip {Clip} failed on {Channel}; skipping it for this stream", clip!.Path, channel.Name);
+                            badClips.Add(clip.Path);
+                        }
+                        else
+                        {
+                            await Task.Delay(200, ct).ConfigureAwait(false);
+                        }
+
+                        continue;
+                    }
+
                     if (bumperRun)
                     {
                         _logger.LogWarning("QuasiTV: bumper failed on {Channel}; skipping bumpers for this stream", channel.Name);
@@ -612,7 +640,9 @@ public class QuasiTvController : ControllerBase
     {
         try
         {
-            var audio = item.GetMediaStreams().Where(m => m.Type == MediaStreamType.Audio).OrderBy(m => m.Index).ToList();
+            // Jellyfin's stream numbers also count sidecar files (an external .srt comes first and shifts everything),
+            // so tracks are addressed by their position among the file's own audio tracks ("0:a:1"), not by that number.
+            var audio = item.GetMediaStreams().Where(m => m.Type == MediaStreamType.Audio && !m.IsExternal).OrderBy(m => m.Index).ToList();
             if (audio.Count <= 1)
             {
                 return "0:a:0?";
@@ -626,12 +656,12 @@ public class QuasiTvController : ControllerBase
                 var hit = audio.FirstOrDefault(m => !Commentary(m) && string.Equals(m.Language, lang, StringComparison.OrdinalIgnoreCase));
                 if (hit is not null)
                 {
-                    return "0:" + hit.Index.ToString(CultureInfo.InvariantCulture);
+                    return "0:a:" + audio.IndexOf(hit).ToString(CultureInfo.InvariantCulture) + "?";
                 }
             }
 
             var pick = audio.FirstOrDefault(m => m.IsDefault && !Commentary(m)) ?? audio[0];
-            return "0:" + pick.Index.ToString(CultureInfo.InvariantCulture);
+            return "0:a:" + audio.IndexOf(pick).ToString(CultureInfo.InvariantCulture) + "?";
         }
         catch (Exception ex)
         {

@@ -6,12 +6,33 @@ using MediaBrowser.Controller.Library;
 namespace Jellyfin.Plugin.QuasiTV.Channels;
 
 /// <summary>One program airing on a channel (real wall-clock times).
-/// It opens with an optional "Up Next" bumper (<paramref name="Bumper"/>), then plays <paramref name="Play"/> of the item
+/// It opens with optional clips from disk (station ident, commercials: <paramref name="Clips"/>), then an optional
+/// "Up Next" bumper (<paramref name="Bumper"/>), then plays <paramref name="Play"/> of the item
 /// (less than its runtime when the end credits are cut short: <paramref name="Trimmed"/>).</summary>
-public sealed record Slot(BaseItem Item, DateTime StartUtc, DateTime EndUtc, TimeSpan Bumper = default, TimeSpan Play = default, bool Trimmed = false)
+public sealed record Slot(BaseItem Item, DateTime StartUtc, DateTime EndUtc, TimeSpan Bumper = default, TimeSpan Play = default, bool Trimmed = false, IReadOnlyList<Clip>? Clips = null)
 {
-    /// <summary>When the item itself starts (after the bumper).</summary>
-    public DateTime ItemStartUtc => StartUtc + Bumper;
+    /// <summary>Total length of the clips before the bumper.</summary>
+    public TimeSpan ClipsLength => TimeSpan.FromTicks(Clips?.Sum(c => c.Ticks) ?? 0);
+
+    /// <summary>When the item itself starts (after the clips and the bumper).</summary>
+    public DateTime ItemStartUtc => StartUtc + ClipsLength + Bumper;
+
+    /// <summary>The clip playing <paramref name="offset"/> into the slot (null = past the clips) and how far into it we are.</summary>
+    public Clip? ClipAt(TimeSpan offset, out TimeSpan into)
+    {
+        into = offset;
+        foreach (var c in Clips ?? Array.Empty<Clip>())
+        {
+            if (into < c.Length)
+            {
+                return c;
+            }
+
+            into -= c.Length;
+        }
+
+        return null;
+    }
 }
 
 /// <summary>A live channel: its definition + current content pool.</summary>
@@ -107,6 +128,16 @@ public static class ChannelScheduler
                             weights = ChannelRules.RankWeights(ranked);
                         }
 
+                        if (weights is null && def.Years is { } years)
+                        {
+                            // A show's share grows with the square root of its episodes in the window: long runs
+                            // are on more often without taking the channel over, short runs don't repeat all day.
+                            var idx = _index;
+                            weights = pool.Where(u => u.IsSeries).ToDictionary(
+                                u => u.Id,
+                                u => Math.Sqrt(Math.Max(1, EpisodesOf(idx, u.Id, years).Count)));
+                        }
+
                         return new QuasiChannel(def, pool, ChannelRules.InOrder(def, Config), o?.EpisodesInARow ?? 1, perShow, weights);
                     })
                     .Where(c => c.Pool.Count > 0)
@@ -120,6 +151,17 @@ public static class ChannelScheduler
     }
 
     /// <summary>Force a rebuild on next access (after library or editor changes).</summary>
+    /// <summary>A show's playable episodes, limited to the years a channel is restricted to (null = all).</summary>
+    private static IReadOnlyList<MediaBrowser.Controller.Entities.TV.Episode> EpisodesOf(LibraryIndex index, Guid seriesId, (int From, int To)? years)
+    {
+        if (!index.EpisodesBySeries.TryGetValue(seriesId, out var eps))
+        {
+            return Array.Empty<MediaBrowser.Controller.Entities.TV.Episode>();
+        }
+
+        return years is { } w ? eps.Where(e => TimeMachine.InWindow(e.PremiereDate, w)).ToList() : eps;
+    }
+
     public static void Invalidate()
     {
         lock (Gate)
@@ -194,7 +236,7 @@ public static class ChannelScheduler
                 if (_index!.Playable.TryGetValue(e.ItemId, out var item))
                 {
                     var play = e.PlayTicks > 0 ? e.PlayTicks : e.Ticks - e.BumperTicks;
-                    result.Add(new Slot(item, e.Start.AddTicks(shift), end.AddTicks(shift), TimeSpan.FromTicks(e.BumperTicks), TimeSpan.FromTicks(play), e.Trimmed));
+                    result.Add(new Slot(item, e.Start.AddTicks(shift), end.AddTicks(shift), TimeSpan.FromTicks(e.BumperTicks), TimeSpan.FromTicks(play), e.Trimmed, e.Clips));
                 }
             }
 
@@ -299,10 +341,12 @@ public static class ChannelScheduler
     private static string Signature(QuasiChannel channel)
     {
         var parts = channel.Pool
-            .Select(u => u.IsSeries && _index!.EpisodesBySeries.TryGetValue(u.Id, out var eps) ? $"{u.Id:N}:{eps.Count}" : u.Id.ToString("N"))
+            .Select(u => u.IsSeries && _index!.EpisodesBySeries.ContainsKey(u.Id) ? $"{u.Id:N}:{EpisodesOf(_index, u.Id, channel.Def.Years).Count}" : u.Id.ToString("N"))
             .OrderBy(x => x, StringComparer.Ordinal);
         var joined = string.Join(",", parts) + $"|{channel.InOrder}|{channel.InARow}|" + (channel.Weights is null ? "-" : string.Join(",", channel.Weights.OrderByDescending(k => k.Value).Select(k => k.Key.ToString("N"))))
-            + $"|b{Config.ShowBumpers}:{Config.BumperSeconds}|c{Config.TrimCredits}:{Config.CreditsKeepSecondsTv}:{Config.CreditsKeepSecondsMovie}";
+            + $"|b{Config.ShowBumpers}:{Config.BumperSeconds}|c{Config.TrimCredits}:{Config.CreditsKeepSecondsTv}:{Config.CreditsKeepSecondsMovie}"
+            + Clips.Signature(channel.Def.Key, Config)
+            + (channel.Def.Years is { } w2 ? $"|y{w2.From}-{w2.To}" : string.Empty);
         return Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(joined)));
     }
 
@@ -450,7 +494,7 @@ public static class ChannelScheduler
             pick = fallback.OrderBy(u => state.LastAired.TryGetValue(u.Id.ToString("N"), out var t) ? t : DateTime.MinValue).First();
         }
 
-        var itemIds = pick.IsSeries ? DrawEpisodeBlock(state, pick.Id, channel.BlockFor(pick.Id)) : new List<Guid> { pick.Id };
+        var itemIds = pick.IsSeries ? DrawEpisodeBlock(state, pick.Id, channel.BlockFor(pick.Id), channel.Def.Years) : new List<Guid> { pick.Id };
 
         state.Recent.Add(pick.Id);
         if (state.Recent.Count > 20)
@@ -465,7 +509,7 @@ public static class ChannelScheduler
         Guid? prevUnit = state.Entries.Count > 0 ? state.Entries[^1].UnitId : null;
         foreach (var itemId in itemIds)
         {
-            var e = MakeEntry(itemId, pick.Id, cursor, prevUnit);
+            var e = MakeEntry(channel, state, itemId, pick.Id, cursor, prevUnit);
             entries.Add(e);
             cursor = cursor.AddTicks(e.Ticks);
             prevUnit = pick.Id;
@@ -505,11 +549,11 @@ public static class ChannelScheduler
 
         state.LastAired[unitId.ToString("N")] = start;
         Guid? prevUnit = state.Entries.Count > 0 ? state.Entries[^1].UnitId : null;
-        return MakeEntry(itemId, unitId, start, prevUnit);
+        return MakeEntry(channel, state, itemId, unitId, start, prevUnit);
     }
 
-    /// <summary>One schedule entry: optional bumper (new show/movie coming up) + the item, credits trimmed.</summary>
-    private static Entry MakeEntry(Guid itemId, Guid unitId, DateTime start, Guid? prevUnit)
+    /// <summary>One schedule entry: optional clips (ident, commercials) + optional bumper (new show/movie coming up) + the item, credits trimmed.</summary>
+    private static Entry MakeEntry(QuasiChannel channel, ChannelState state, Guid itemId, Guid unitId, DateTime start, Guid? prevUnit)
     {
         var runtime = TimeSpan.TicksPerMinute * 22;
         var play = runtime;
@@ -521,11 +565,59 @@ public static class ChannelScheduler
         }
 
         // Bumper only when a different show / movie comes up (not between episodes of the same show, not on a fresh start).
-        var bumper = Config.ShowBumpers && prevUnit is Guid p && p != unitId
+        var newTitle = prevUnit is Guid p && p != unitId;
+        var bumper = Config.ShowBumpers && newTitle
             ? TimeSpan.FromSeconds(Math.Clamp(Config.BumperSeconds, 2, 15)).Ticks
             : 0;
 
-        return new Entry { ItemId = itemId, UnitId = unitId, Start = start, Ticks = bumper + play, BumperTicks = bumper, PlayTicks = play, Trimmed = trimmed };
+        // Your own clips go in front of the bumper, at the same moments (and between episodes too, if asked).
+        // A one-show channel never has a "new title" moment, so there the clips go between its episodes.
+        var between = prevUnit is not null && (Config.BreaksBetweenEpisodes || channel.Pool.Count == 1);
+        var clips = newTitle || between ? PickClips(channel, state) : null;
+        if (Config.IdentReplacesBumper && clips?.Any(c => c.Kind == "ident") == true)
+        {
+            bumper = 0;
+        }
+
+        var clipTicks = clips?.Sum(c => c.Ticks) ?? 0;
+        return new Entry { ItemId = itemId, UnitId = unitId, Start = start, Ticks = clipTicks + bumper + play, BumperTicks = bumper, PlayTicks = play, Trimmed = trimmed, Clips = clips };
+    }
+
+    /// <summary>One random station ident, then up to <see cref="PluginConfiguration.CommercialsPerBreak"/> commercials
+    /// (only on channels with their own commercials folder). Never the clip(s) that played in the previous break, when there's a choice.</summary>
+    private static List<Clip>? PickClips(QuasiChannel channel, ChannelState state)
+    {
+        var picks = new List<Clip>();
+        if (Config.ShowIdents)
+        {
+            var idents = Clips.Idents(channel.Def.Key);
+            var choice = idents.Where(c => c.Path != state.LastIdent).ToList();
+            if (choice.Count == 0)
+            {
+                choice = idents.ToList();
+            }
+
+            if (choice.Count > 0)
+            {
+                picks.Add(choice[Random.Shared.Next(choice.Count)]);
+                state.LastIdent = picks[0].Path;
+            }
+        }
+
+        if (Config.ShowCommercials)
+        {
+            var ads = Clips.Commercials(channel.Def.Key);
+            var want = Math.Min(Math.Clamp(Config.CommercialsPerBreak, 1, 6), ads.Count);
+            if (want > 0)
+            {
+                var last = state.LastCommercials ?? new List<string>();
+                var chosen = ads.OrderBy(c => last.Contains(c.Path) ? 1 : 0).ThenBy(_ => Random.Shared.Next()).Take(want).ToList();
+                state.LastCommercials = chosen.Select(c => c.Path).ToList();
+                picks.AddRange(chosen);
+            }
+        }
+
+        return picks.Count > 0 ? picks : null;
     }
 
     private static List<(Guid ItemId, Guid UnitId)> Playlist(QuasiChannel channel)
@@ -543,9 +635,9 @@ public static class ChannelScheduler
 
         foreach (var (unit, item) in units)
         {
-            if (unit.IsSeries && _index!.EpisodesBySeries.TryGetValue(unit.Id, out var eps))
+            if (unit.IsSeries && _index!.EpisodesBySeries.ContainsKey(unit.Id))
             {
-                list.AddRange(eps
+                list.AddRange(EpisodesOf(_index, unit.Id, channel.Def.Years)
                     .Where(e => (e.ParentIndexNumber ?? 1) > 0) // skip specials
                     .OrderBy(e => e.ParentIndexNumber ?? 1)
                     .ThenBy(e => e.IndexNumber ?? int.MaxValue)
@@ -573,10 +665,10 @@ public static class ChannelScheduler
     /// Shuffle-deck per show (every episode airs before repeats), but play <paramref name="inARow"/> consecutive
     /// episodes from where the draw lands. Multi-part episodes ("Part 1/2", "(1)/(2)") are always kept together.
     /// </summary>
-    private static List<Guid> DrawEpisodeBlock(ChannelState state, Guid seriesId, int inARow)
+    private static List<Guid> DrawEpisodeBlock(ChannelState state, Guid seriesId, int inARow, (int From, int To)? years = null)
     {
         var key = seriesId.ToString("N");
-        var ordered = (_index!.EpisodesBySeries.TryGetValue(seriesId, out var eps) ? eps : Array.Empty<MediaBrowser.Controller.Entities.TV.Episode>())
+        var ordered = EpisodesOf(_index!, seriesId, years)
             .OrderBy(e => (e.ParentIndexNumber ?? 1) == 0 ? int.MaxValue : e.ParentIndexNumber ?? 1) // specials last
             .ThenBy(e => e.IndexNumber ?? int.MaxValue)
             .ToList();
@@ -591,10 +683,10 @@ public static class ChannelScheduler
             state.Decks[key] = deck;
         }
 
-        deck.RemoveAll(id => !_index.Playable.ContainsKey(id));
-
         // New episodes since last time join the current shuffle right away.
         var allIds = ordered.Select(e => e.Id).ToList();
+        var allowed = allIds.ToHashSet();
+        deck.RemoveAll(id => !_index.Playable.ContainsKey(id) || (years is not null && !allowed.Contains(id)));
         if (state.Known.TryGetValue(key, out var known) && deck.Count > 0)
         {
             var knownSet = known.ToHashSet();
@@ -617,8 +709,12 @@ public static class ChannelScheduler
             first = 0;
         }
 
-        // Landed on a "Part 2"? Start at its Part 1 instead.
-        while (first > 0 && PartTwoPlus.IsMatch(ordered[first].Name ?? string.Empty))
+        // Landed on a "Part 2"? Start at its Part 1 instead. Only when the episode before it is part of the same
+        // story: a double-length file named "Title (1) / Title (2)" is whole by itself, and stepping back from it
+        // would return its neighbour forever without ever taking the drawn episode out of the deck.
+        var landed = ordered[first].Id;
+        static bool IsPart(string? name) => PartOne.IsMatch(name ?? string.Empty) || PartTwoPlus.IsMatch(name ?? string.Empty);
+        while (first > 0 && PartTwoPlus.IsMatch(ordered[first].Name ?? string.Empty) && !PartOne.IsMatch(ordered[first].Name ?? string.Empty) && IsPart(ordered[first - 1].Name))
         {
             first--;
         }
@@ -649,6 +745,8 @@ public static class ChannelScheduler
         {
             deck.Remove(id);
         }
+
+        deck.Remove(landed); // whatever the block ended up holding, the draw itself is always used up
 
         return block;
     }
@@ -720,6 +818,11 @@ public static class ChannelScheduler
 
         /// <summary>Content fingerprint the current plan was made from.</summary>
         public string? Signature { get; set; }
+
+        /// <summary>Ident / commercials picked for the latest break (so the next break picks different ones).</summary>
+        public string? LastIdent { get; set; }
+
+        public List<string>? LastCommercials { get; set; }
     }
 
     public sealed class Entry
@@ -740,5 +843,8 @@ public static class ChannelScheduler
 
         /// <summary>End credits cut short (fade out at the end).</summary>
         public bool Trimmed { get; set; }
+
+        /// <summary>Clips from disk played first, before the bumper (null = none). Their length is part of <see cref="Ticks"/>.</summary>
+        public List<Clip>? Clips { get; set; }
     }
 }

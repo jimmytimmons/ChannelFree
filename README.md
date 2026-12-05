@@ -57,7 +57,26 @@ If the links ever change, for example after you move servers or restore a backup
 **While watching:**
 - A 5-second info banner shows the channel, title and time left when you tune in.
 - An optional "Up Next" bumper plays between programs.
+- Optional station idents and commercials from your own clips play between programs (see below).
 - End credits are cut short when a credits marker exists (from Intro Skipper or a "Credits" chapter).
+
+**Station idents and commercials (your own clips):**
+
+Channel Free can play short video files of your own between programs, the way a real channel has idents and ad breaks. They are plain files in folders next to the plugin's settings (`config/plugins/configurations/CablePackage/`), not library items, so they never show up in the guide or in a channel's lineup.
+
+| Folder | What plays |
+|---|---|
+| `idents/` | One clip, picked at random, before each new show or movie on every channel. |
+| `idents/<channel key>/` | Idents for one channel. When this folder has clips, that channel uses it instead of the shared one. |
+| `commercials/<channel key>/` | Commercials for one channel, played after the ident. A channel without this folder never gets any. |
+
+- A channel's key is the last part of its guide id: `quasi-`**`key`** (see the M3U link under **Setup & settings**).
+- Clips need a picture and a sound track. Any format ffmpeg reads works; they are re-encoded like everything else on the channel.
+- The same ident (or the same commercials) never plays twice in a row when there's more than one to pick from.
+- On a channel that is a single show, the clips play between its episodes (there is never a "new show" moment there).
+- The order at the start of a program is: ident, commercials, "Up Next" bumper, program. The guide shows the program starting when the ident starts.
+- Switches under **Setup & settings → Station idents & commercials**: idents on or off (on by default; nothing plays while the folders are empty), skip the "Up Next" bumper when an ident plays, commercials on or off (off by default) and how many per break, and whether to also play them between episodes of the same show.
+- After adding or removing clips, click **↻ Rebuild all** to see the change right away. Otherwise the next few hours stay as planned and the clips show up after that.
 
 **Tags you can add in Jellyfin's metadata editor:**
 - `cable:<channel key>` adds a title to a channel.
@@ -76,6 +95,15 @@ If the links ever change, for example after you move servers or restore a backup
 | Prestige TV | Acclaimed and HBO-studio shows plus acclaimed movies |
 | Fright Night | Horror, plus Halloween episodes in October |
 | Kids Classics | Family and animated movies with kids' ratings |
+
+### Time Machine
+
+One more built-in channel, off until you turn it on in the channel editor: **Time Machine** plays every show in your library, but only the episodes first aired in a five-year window. The window moves forward one year at the start of each month and the years are part of the channel's name in the guide ("Time Machine 1990–1994", then "Time Machine 1991–1995" the month after). When the window reaches the current year it starts over.
+
+- Long-running shows come up more often than short ones, but not in proportion (a show's share grows with the square root of its episodes in the window), so one big show doesn't take the channel over.
+- Episodes without a first-aired date are never played on this channel.
+- The month changes by the server's clock; the next six hours of the guide are kept, the rest is re-planned for the new years.
+- Three settings in the plugin's XML (`TimeMachineFirstYear`, default 1990; `TimeMachineYears`, default 5; `TimeMachineStartMonth`, filled in with the month you first run it, e.g. `2026-12`) set where it starts and how wide the window is.
 
 There's also one **genre channel** for every genre with 15+ movies and one **network channel** for every network with 4+ shows. You can create your own channels too. Everything can be renamed and renumbered.
 

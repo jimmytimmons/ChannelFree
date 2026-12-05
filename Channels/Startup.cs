@@ -1,5 +1,6 @@
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Chapters;
+using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.MediaSegments;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -19,11 +20,12 @@ public sealed class Startup : IHostedService
     private readonly IApplicationPaths _paths;
     private readonly ILogger<Startup> _logger;
 
-    public Startup(IMediaSegmentManager segments, IChapterManager chapters, IApplicationPaths paths, ILogger<Startup> logger)
+    public Startup(IMediaSegmentManager segments, IChapterManager chapters, IMediaEncoder encoder, IApplicationPaths paths, ILogger<Startup> logger)
     {
         _paths = paths;
         _logger = logger;
         Credits.Init(segments, chapters, logger);
+        Clips.Init(() => encoder.ProbePath, logger);
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
