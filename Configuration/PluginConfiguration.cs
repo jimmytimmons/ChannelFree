@@ -107,6 +107,17 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Idents / commercials also between episodes of the same show.</summary>
     public bool BreaksBetweenEpisodes { get; set; }
 
+    // ---- film pre-rolls (0.9.7): see Channels/Prerolls.cs
+
+    /// <summary>Play one of your own clips before a movie started from the library (clients with cinema mode; never on channels, never before episodes).</summary>
+    public bool FilmPrerolls { get; set; }
+
+    /// <summary>Folder of the library that holds the pre-roll clips, as Jellyfin sees it. Every video in it is a pre-roll.</summary>
+    public string FilmPrerollFolder { get; set; } = string.Empty;
+
+    /// <summary>User names that get pre-rolls, comma-separated. Empty = everyone.</summary>
+    public string FilmPrerollUsers { get; set; } = string.Empty;
+
     // ---- web / LG remote (0.8)
 
     /// <summary>Web + LG: first Down press on a channel shows a mini info banner; the next press opens the normal controls.</summary>
