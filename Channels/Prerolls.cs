@@ -20,7 +20,7 @@ public sealed class Prerolls : IIntroProvider
 {
     private static readonly TimeSpan ListFor = TimeSpan.FromSeconds(60);
     private static readonly object Gate = new();
-    private static (DateTime At, string Folder, List<Guid> Ids) _listed = (DateTime.MinValue, string.Empty, new List<Guid>());
+    private static (DateTime At, string Folder, List<(string Path, Guid Id)> Clips) _listed = (DateTime.MinValue, string.Empty, new List<(string Path, Guid Id)>());
     private static Guid _last;
     private readonly ILogger<Prerolls> _logger;
 
@@ -42,7 +42,9 @@ public sealed class Prerolls : IIntroProvider
             }
 
             // A clip the viewer may not open would stop playback on some clients, so those viewers get none.
-            var ids = List(Folder(cfg))
+            // Dated folders ("12-01_12-26 Christmas") take over while they are in season, see Seasons.
+            var folder = Folder(cfg);
+            var ids = Seasons.Choose(List(folder), folder, Today(cfg))
                 .Where(id => BaseItem.LibraryManager.GetItemById<BaseItem>(id, user) is not null)
                 .ToList();
             var pick = Pick(ids, _last, Random.Shared.Next());
@@ -104,27 +106,31 @@ public sealed class Prerolls : IIntroProvider
 
     private static string Folder(PluginConfiguration cfg) => (cfg.FilmPrerollFolder ?? string.Empty).Trim();
 
+    /// <summary>Today's date where the viewers are (the plugin's time zone setting; a container's own clock is often UTC).</summary>
+    private static DateOnly Today(PluginConfiguration cfg) =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Banner.ResolveTimeZone(cfg.TimeZoneId)));
+
     /// <summary>Library videos inside the pre-roll folder. Asked of the library at most once a minute.</summary>
-    private static List<Guid> List(string folder)
+    private static List<(string Path, Guid Id)> List(string folder)
     {
         lock (Gate)
         {
             if (_listed.Folder == folder && DateTime.UtcNow - _listed.At < ListFor)
             {
-                return _listed.Ids;
+                return _listed.Clips;
             }
 
-            var ids = BaseItem.LibraryManager.GetItemList(new InternalItemsQuery
+            var clips = BaseItem.LibraryManager.GetItemList(new InternalItemsQuery
                 {
                     IncludeItemTypes = new[] { BaseItemKind.Video, BaseItemKind.Movie },
                     Recursive = true,
                     IsVirtualItem = false
                 })
                 .Where(i => Under(folder, i.Path))
-                .Select(i => i.Id)
+                .Select(i => (i.Path, i.Id))
                 .ToList();
-            _listed = (DateTime.UtcNow, folder, ids);
-            return ids;
+            _listed = (DateTime.UtcNow, folder, clips);
+            return clips;
         }
     }
 

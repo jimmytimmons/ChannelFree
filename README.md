@@ -86,6 +86,7 @@ Separate from the channels: when someone plays a movie from the library, Channel
 - Every viewer needs access to that library, or they get no pre-roll. To keep it off people's home screens, hide it per user (user settings → Home → uncheck it under "Display"), don't take the access away.
 - There is no switch on the settings page yet. Set these in the plugin's configuration (Dashboard → API, `POST /Plugins/5490ddb4bf7148aba53c09045405062e/Configuration`): `FilmPrerolls` true, `FilmPrerollFolder` the folder as Jellyfin sees it, and optionally `FilmPrerollUsers`, a comma-separated list of user names to limit it to (empty = everyone; handy for trying it on yourself first).
 - One clip is picked at random per movie, never the same one twice in a row. Episodes never get one, and neither do the channels.
+- Seasonal clips: put them in a folder inside the pre-roll folder whose name starts with two dates, `MM-DD_MM-DD`, for example `12-01_12-26 Christmas`. From the first date to the second (both included, every year) only that folder's clips play; the rest of the year they never play. `12-27_01-02` runs over New Year. The dates follow the time zone in the plugin's settings.
 - It works on clients that ask the server for intros ("cinema mode"): the web client and the official TV apps do; some third-party apps don't, and viewers can switch cinema mode off in their own playback settings.
 
 **Tags you can add in Jellyfin's metadata editor:**
