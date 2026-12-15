@@ -131,6 +131,32 @@ public static class Subtitles
         return $",setpts=PTS+{at}/TB,subtitles=filename='{Escape(assFile)}',setpts=PTS-{at}/TB";
     }
 
+    /// <summary>A copy of the subtitles that stays silent between two moments of the program, so they don't run into the info banner.
+    /// A line that is still up at the end of that gap comes in then.</summary>
+    internal static string Quiet(string assFile, TimeSpan from, TimeSpan to, string target)
+    {
+        static bool Time(string s, out TimeSpan t) => TimeSpan.TryParseExact(s.Trim(), @"h\:mm\:ss\.ff", CultureInfo.InvariantCulture, out t);
+        var kept = new List<string>();
+        foreach (var line in File.ReadLines(assFile))
+        {
+            // Dialogue: layer,start,end,style,...
+            var parts = line.StartsWith("Dialogue:", StringComparison.Ordinal) ? line.Split(',', 4) : Array.Empty<string>();
+            if (parts.Length < 4 || !Time(parts[1], out var start) || !Time(parts[2], out var end) || start >= to || end <= from)
+            {
+                kept.Add(line);
+            }
+            else if (end - to > TimeSpan.FromSeconds(0.5))
+            {
+                parts[1] = to.ToString(@"h\:mm\:ss\.ff", CultureInfo.InvariantCulture);
+                kept.Add(string.Join(',', parts));
+            }
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllLines(target, kept);
+        return target;
+    }
+
     internal static string Escape(string path)
         => path.Replace("\\", "/", StringComparison.Ordinal).Replace(":", "\\:", StringComparison.Ordinal).Replace("'", "'\\\\\\''", StringComparison.Ordinal);
 

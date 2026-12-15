@@ -247,6 +247,10 @@ public static class ChannelScheduler
     public static Slot? Current(QuasiChannel channel, DateTime nowUtc)
         => Slots(channel, nowUtc, nowUtc.AddTicks(1)).FirstOrDefault();
 
+    /// <summary>The program after this one.</summary>
+    public static Slot? Next(QuasiChannel channel, Slot slot)
+        => Slots(channel, slot.EndUtc, slot.EndUtc.AddSeconds(5)).FirstOrDefault(s => s.StartUtc > slot.StartUtc);
+
     // ------------------------------------------------------------ shifts (restart / skip / jump)
 
     public static void Restart(QuasiChannel channel)

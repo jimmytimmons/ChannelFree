@@ -276,7 +276,8 @@ public class QuasiTvController : ControllerBase
 
         _logger.LogInformation("QuasiTV: tuned in to {Channel}", channel.Name);
         var tunedAt = DateTime.UtcNow;
-        var showBanner = true; // cable-box info banner on the first program after tuning in
+        var showBanner = true; // info banner on the first program after tuning in
+        DateTime? bannerSince = null;
         var workDir = Path.Combine(Path.GetTempPath(), "cablepackage", Guid.NewGuid().ToString("N"));
         double streamSeconds = 0; // running output timestamp, so items join into one continuous stream
         var quickExits = 0;
@@ -326,6 +327,7 @@ public class QuasiTvController : ControllerBase
                 var bumperRun = false;
                 var clipRun = false;
                 var subtitles = string.Empty;
+                string? subsFile = null;
                 var watermark = string.Empty;
 
                 try
@@ -381,18 +383,31 @@ public class QuasiTvController : ControllerBase
                                 else if (await subsJob.ConfigureAwait(false) is { } assFile)
                                 {
                                     subtitles = Subtitles.Filter(assFile, itemOffset);
+                                    subsFile = assFile;
                                 }
                             }
 
                             if (showBanner)
                             {
-                                showBanner = false;
                                 try
                                 {
-                                    banner = Banner.Filter(channel, slot, now, workDir);
+                                    // Subtitles arriving restart the program in place: the banner then carries on where it was.
+                                    bannerSince ??= started;
+                                    var shown = started - bannerSince.Value;
+                                    banner = Banner.Filter(slot, ChannelScheduler.Next(channel, slot), now, shown, PictureWidth(slot.Item), PictureHeight(slot.Item), Path.Combine(workDir, "banner"));
+                                    if (banner.Length == 0)
+                                    {
+                                        showBanner = false;
+                                    }
+                                    else if (subsFile is not null)
+                                    {
+                                        var quiet = Subtitles.Quiet(subsFile, itemOffset, itemOffset + Banner.Length - shown, Path.Combine(workDir, "banner", "quiet.ass"));
+                                        subtitles = Subtitles.Filter(quiet, itemOffset);
+                                    }
                                 }
                                 catch (Exception ex)
                                 {
+                                    showBanner = false;
                                     _logger.LogWarning(ex, "QuasiTV: banner failed; playing without it");
                                 }
                             }
@@ -465,7 +480,8 @@ public class QuasiTvController : ControllerBase
                     if (banner.Length > 0)
                     {
                         _logger.LogWarning("QuasiTV: stream with info banner failed on {Title}; retrying without the banner", slot.Item.Name);
-                        continue; // showBanner is already false
+                        showBanner = false;
+                        continue;
                     }
 
                     if (useHw)
@@ -727,6 +743,22 @@ public class QuasiTvController : ControllerBase
         var max = Math.Clamp(Config.MaxHeight, 360, 1080);
         var height = item.Height;
         return height > 0 ? Math.Min(max, height) : max;
+    }
+
+    /// <summary>Width of the picture after scaling. Old DVDs have pixels that aren't square, so the shape it's meant to have counts.</summary>
+    private static int PictureWidth(BaseItem item)
+    {
+        var shape = item.Width > 0 && item.Height > 0 ? (double)item.Width / item.Height : 16 / 9.0;
+        var ratio = item.GetMediaStreams().FirstOrDefault(s => s.Type == MediaStreamType.Video)?.AspectRatio?.Split(':');
+        if (ratio?.Length == 2
+            && double.TryParse(ratio[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var w)
+            && double.TryParse(ratio[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var h)
+            && w > 0 && h > 0)
+        {
+            shape = w / h;
+        }
+
+        return (int)(PictureHeight(item) * Math.Clamp(shape, 0.5, 3));
     }
 
     private Subtitles.Track? SubtitleTrack(BaseItem item)

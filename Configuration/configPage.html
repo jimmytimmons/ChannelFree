@@ -222,9 +222,10 @@
                             <div class="inputContainer"><input is="emby-input" type="text" id="PreferredAudioLanguages" label="Preferred audio languages (e.g. eng,en — used when a file has several audio tracks)" /></div>
 
                             <h3>Info banner</h3>
-                            <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowBanner" /><span>Show the info banner (channel, title, progress) when tuning in</span></label></div>
-                            <div class="inputContainer"><input is="emby-input" type="number" id="BannerSeconds" min="1" max="30" label="Banner length (seconds)" /></div>
+                            <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowBanner" /><span>Show the info banner (title, what's next, progress) when tuning in</span></label></div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="BannerSeconds" min="2" max="30" label="Banner length (seconds)" /></div>
                             <div class="inputContainer"><input is="emby-input" type="text" id="TimeZoneId" label="Time zone for the banner (e.g. America/New_York — leave empty to use the server's)" /></div>
+                            <p class="cf-hint">Your own logo goes bottom right: a transparent picture, <code>config/plugins/configurations/CablePackage/banner-logo.png</code>. Without that file there is none.</p>
 
                             <h3>Credits</h3>
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="TrimCredits" /><span>Cut end credits short when a credits marker exists (Intro Skipper, or a "Credits" chapter)</span></label></div>
@@ -1123,7 +1124,7 @@
                         config.MinGenreTitles = parseInt($('#MinGenreTitles').value, 10) || 15;
                         config.MinNetworkShows = parseInt($('#MinNetworkShows').value, 10) || 4;
                         config.ShowBanner = $('#ShowBanner').checked;
-                        config.BannerSeconds = parseInt($('#BannerSeconds').value, 10) || 5;
+                        config.BannerSeconds = parseInt($('#BannerSeconds').value, 10) || 7;
                         config.TimeZoneId = $('#TimeZoneId').value.trim();
                         config.PreferredAudioLanguages = $('#PreferredAudioLanguages').value || 'eng,en';
                         config.TrimCredits = $('#TrimCredits').checked;

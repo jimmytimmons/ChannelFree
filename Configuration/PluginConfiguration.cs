@@ -55,10 +55,10 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Network channels appear when a network has at least this many shows.</summary>
     public int MinNetworkShows { get; set; } = 4;
 
-    /// <summary>Cable-box style info banner (channel, title, times, progress) when tuning in.</summary>
+    /// <summary>Info banner (title, episode, what's next, progress) when tuning in.</summary>
     public bool ShowBanner { get; set; } = true;
 
-    public int BannerSeconds { get; set; } = 5;
+    public int BannerSeconds { get; set; } = 7;
 
     /// <summary>Time zone for times shown in the banner.</summary>
     public string TimeZoneId { get; set; } = string.Empty; // empty = the server's own time zone
