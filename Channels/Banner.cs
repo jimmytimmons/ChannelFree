@@ -11,8 +11,8 @@ namespace Jellyfin.Plugin.QuasiTV.Channels;
 /// </summary>
 public static class Banner
 {
-    private const string Accent = "0xE78A79";
-    private const string Soft = "0xF4ECE4";
+    internal const string Accent = "0xE78A79";
+    internal const string Soft = "0xF4ECE4";
     private const double FadeIn = 0.4;
     private const double FadeOut = 0.5;
 
@@ -39,8 +39,7 @@ public static class Banner
         var total = (slot.EndUtc - slot.StartUtc).TotalSeconds;
         var progress = Math.Clamp((nowUtc - slot.StartUtc).TotalSeconds / Math.Max(1, total), 0, 1);
         var until = TimeZoneInfo.ConvertTimeFromUtc(slot.EndUtc, ResolveTimeZone(Plugin.Instance!.Configuration.TimeZoneId));
-        var logo = Path.Combine(ChannelScheduler.BaseDir(), "banner-logo.png");
-        return Build(Describe(slot.Item, next?.Item, until), progress, left, shown > TimeSpan.Zero, width, height, fonts, File.Exists(logo) ? logo : null, workDir);
+        return Build(Describe(slot.Item, next?.Item, until), progress, left, shown > TimeSpan.Zero, width, height, fonts, Logo(), workDir);
     }
 
     /// <summary>What the banner says. The next line names the episode only when the show stays the same.</summary>
@@ -73,16 +72,13 @@ public static class Banner
         static string N(double v) => v.ToString("0.####", CultureInfo.InvariantCulture);
         Directory.CreateDirectory(workDir);
 
-        // Letters neither font has (Japanese episode names, emoji) would come out as empty boxes: leave them out.
-        var widest = new FontFile(Path.Combine(fonts, "DejaVuSans.ttf"));
-        string Readable(string text) => widest.Has(text) ? text : string.Concat(text.Where(c => widest.Has(c.ToString()))).Trim(' ', '-', '(', ')', ':', '·', '、');
-        var detail = Readable(words.Detail);
+        var detail = Readable(fonts, words.Detail);
         words = words with
         {
-            Title = Readable(words.Title),
+            Title = Readable(fonts, words.Title),
             Detail = detail,
             Until = detail.Length == 0 && words.Until.StartsWith(", u", StringComparison.Ordinal) ? "U" + words.Until[3..] : words.Until,
-            Next = Readable(words.Next)
+            Next = Readable(fonts, words.Next)
         };
 
         // Sizes are drawn for a 720-line picture and scaled from there.
@@ -165,10 +161,24 @@ public static class Banner
     }
 
     /// <summary>The banner's own font, or the plain one when it lacks a letter of the text.</summary>
-    private static FontFile Font(string dir, string name, string fallback, string text)
+    internal static FontFile Font(string dir, string name, string fallback, string text)
     {
         var font = new FontFile(Path.Combine(dir, name));
         return font.Has(text) ? font : new FontFile(Path.Combine(dir, fallback));
+    }
+
+    /// <summary>Letters neither font has (Japanese episode names, emoji) would come out as empty boxes: leave them out.</summary>
+    internal static string Readable(string fonts, string text)
+    {
+        var widest = new FontFile(Path.Combine(fonts, "DejaVuSans.ttf"));
+        return widest.Has(text) ? text : string.Concat(text.Where(c => widest.Has(c.ToString()))).Trim(' ', '-', '(', ')', ':', '·', '、');
+    }
+
+    /// <summary>Your own logo for the banner and the "Up Next" card, if there is one.</summary>
+    internal static string? Logo()
+    {
+        var logo = Path.Combine(ChannelScheduler.BaseDir(), "banner-logo.png");
+        return File.Exists(logo) ? logo : null;
     }
 
     internal sealed record Words(string Title, string Detail, string Until, string NextLabel, string Next);
