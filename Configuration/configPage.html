@@ -232,6 +232,12 @@
                             <div class="inputContainer"><input is="emby-input" type="number" id="CreditsKeepSecondsMovie" min="0" max="600" label="Movies: seconds of credits to keep" /></div>
                             <p class="cf-hint">Per show / movie: open a channel and use <b>⋯ → End credits → Leave alone</b> on its card. The tag <code>cable:keep-credits</code> does the same.</p>
 
+                            <h3>Subtitles &amp; watermark</h3>
+                            <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="SubtitlesForForeignAudio" /><span>Subtitles on programs without audio in your preferred language</span></label></div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="WatermarkEveryMinutes" min="0" max="240" label="Show the watermark every … minutes (0 = never)" /></div>
+                            <div class="inputContainer"><input is="emby-input" type="number" id="WatermarkSeconds" min="3" max="120" label="Seconds it stays each time" /></div>
+                            <p class="cf-hint">The watermark is your own transparent picture, <code>config/plugins/configurations/CablePackage/watermark.png</code>. Without that file there is none.</p>
+
                             <h3>Bumpers</h3>
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowBumpers" /><span>"Up Next" bumper before a new show or movie</span></label></div>
                             <div class="inputContainer"><input is="emby-input" type="number" id="BumperSeconds" min="2" max="15" label="Bumper length (seconds)" /></div>
@@ -1086,6 +1092,9 @@
                         $('#TrimCredits').checked = config.TrimCredits;
                         $('#CreditsKeepSecondsTv').value = config.CreditsKeepSecondsTv;
                         $('#CreditsKeepSecondsMovie').value = config.CreditsKeepSecondsMovie;
+                        $('#SubtitlesForForeignAudio').checked = config.SubtitlesForForeignAudio;
+                        $('#WatermarkEveryMinutes').value = config.WatermarkEveryMinutes;
+                        $('#WatermarkSeconds').value = config.WatermarkSeconds;
                         $('#ShowBumpers').checked = config.ShowBumpers;
                         $('#BumperSeconds').value = config.BumperSeconds;
                         $('#BumperVolumeDb').value = config.BumperVolumeDb;
@@ -1122,6 +1131,9 @@
                         config.CreditsKeepSecondsTv = isNaN(kt) ? 10 : kt;
                         var km = parseInt($('#CreditsKeepSecondsMovie').value, 10);
                         config.CreditsKeepSecondsMovie = isNaN(km) ? 60 : km;
+                        config.SubtitlesForForeignAudio = $('#SubtitlesForForeignAudio').checked;
+                        config.WatermarkEveryMinutes = parseInt($('#WatermarkEveryMinutes').value, 10) || 0;
+                        config.WatermarkSeconds = parseInt($('#WatermarkSeconds').value, 10) || 15;
                         config.ShowBumpers = $('#ShowBumpers').checked;
                         config.BumperSeconds = parseInt($('#BumperSeconds').value, 10) || 5;
                         var bv = parseInt($('#BumperVolumeDb').value, 10);

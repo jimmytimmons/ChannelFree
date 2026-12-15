@@ -58,6 +58,8 @@ If the links ever change, for example after you move servers or restore a backup
 - A 5-second info banner shows the channel, title and time left when you tune in.
 - An optional "Up Next" bumper plays between programs.
 - Optional station idents and commercials from your own clips play between programs (see below).
+- A program with no audio in your preferred language gets that language's text subtitles drawn into the picture. Episodes with neither are skipped on shuffled channels.
+- Your own watermark (`CablePackage/watermark.png`, transparent) fades into the corner for 15 seconds every 10 minutes. No file, no watermark.
 - End credits are cut short when a credits marker exists (from Intro Skipper or a "Credits" chapter).
 
 **Station idents and commercials (your own clips):**
