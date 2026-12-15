@@ -284,6 +284,7 @@ public class QuasiTvController : ControllerBase
         var bumperBroken = false;
         var badClips = new HashSet<string>(StringComparer.Ordinal);
         var subsWaited = new HashSet<string>(StringComparer.Ordinal); // tracks this stream already held a moment for
+        var watermarkBroken = false;
         var subsBroken = new HashSet<Guid>(); // programs whose subtitles made ffmpeg fail
 
         try
@@ -325,6 +326,7 @@ public class QuasiTvController : ControllerBase
                 var bumperRun = false;
                 var clipRun = false;
                 var subtitles = string.Empty;
+                var watermark = string.Empty;
 
                 try
                 {
@@ -395,8 +397,9 @@ public class QuasiTvController : ControllerBase
                                 }
                             }
 
+                            watermark = watermarkBroken ? string.Empty : Watermark.Filter(channel.Def.Key, itemOffset, PictureHeight(slot.Item));
                             _logger.LogInformation("QuasiTV: {Channel} playing {Title} from {Offset:hh\\:mm\\:ss}{Trim}{Subs} ({Encoder})", channel.Name, slot.Item.Name, itemOffset, slot.Trimmed ? $", credits cut at {slot.Play:hh\\:mm\\:ss}" : string.Empty, subtitles.Length > 0 ? ", with subtitles" : string.Empty, useHw ? "vaapi" : "x264");
-                            await RunFfmpeg(slot.Item.Path, AudioMap(slot.Item), itemOffset, slot.Trimmed ? remaining : null, streamSeconds, useHw, subtitles + banner, run.Token).ConfigureAwait(false);
+                            await RunFfmpeg(slot.Item.Path, AudioMap(slot.Item), itemOffset, slot.Trimmed ? remaining : null, streamSeconds, useHw, subtitles + watermark + banner, run.Token).ConfigureAwait(false);
                         }
                     }
                 }
@@ -442,6 +445,13 @@ public class QuasiTvController : ControllerBase
                     {
                         _logger.LogWarning("QuasiTV: bumper failed on {Channel}; skipping bumpers for this stream", channel.Name);
                         bumperBroken = true;
+                        continue;
+                    }
+
+                    if (watermark.Length > 0)
+                    {
+                        _logger.LogWarning("QuasiTV: stream with the watermark failed on {Title}; leaving it off for this stream", slot.Item.Name);
+                        watermarkBroken = true;
                         continue;
                     }
 
@@ -696,7 +706,9 @@ public class QuasiTvController : ControllerBase
                 }
             }
 
-            var pick = audio.FirstOrDefault(m => m.IsDefault && !Commentary(m)) ?? audio[0];
+            // No preferred language: the original beats a dub in some third language, and next to a dub a Japanese track is the original.
+            var pick = audio.FirstOrDefault(m => !Commentary(m) && string.Equals(m.Language, "jpn", StringComparison.OrdinalIgnoreCase))
+                ?? audio.FirstOrDefault(m => m.IsDefault && !Commentary(m)) ?? audio[0];
             return "0:a:" + audio.IndexOf(pick).ToString(CultureInfo.InvariantCulture) + "?";
         }
         catch (Exception ex)
@@ -708,6 +720,14 @@ public class QuasiTvController : ControllerBase
 
     /// <summary>How long a viewer tuning in waits for subtitles before the program starts without them.</summary>
     private static readonly TimeSpan SubtitleHold = TimeSpan.FromSeconds(5);
+
+    /// <summary>Height of the picture after scaling, so the watermark keeps its size relative to it.</summary>
+    private static int PictureHeight(BaseItem item)
+    {
+        var max = Math.Clamp(Config.MaxHeight, 360, 1080);
+        var height = item.Height;
+        return height > 0 ? Math.Min(max, height) : max;
+    }
 
     private Subtitles.Track? SubtitleTrack(BaseItem item)
     {
