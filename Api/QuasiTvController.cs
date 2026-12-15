@@ -346,7 +346,7 @@ public class QuasiTvController : ControllerBase
                     if (inBumper && !bumperBroken)
                     {
                         showBanner = false; // the bumper already says what's on
-                        var bumperArgs = Bumper.Build(channel, slot, offset - slot.ClipsLength, Math.Clamp(Config.MaxHeight, 360, 1080), Path.Combine(workDir, "bumper"), out _);
+                        var bumperArgs = Bumper.Build(slot, offset - slot.ClipsLength, Math.Clamp(Config.MaxHeight, 360, 1080), Path.Combine(workDir, "bumper"));
                         if (bumperArgs is not null)
                         {
                             bumperRun = true;

@@ -56,7 +56,7 @@ If the links ever change, for example after you move servers or restore a backup
 
 **While watching:**
 - An info banner shows for 7 seconds when you tune in: title, episode, end time, a progress line and what's next ("Next episode" when the same show carries on, "Next" when another one follows). Your own logo (`CablePackage/banner-logo.png`, transparent) sits bottom right. Subtitles wait until the banner is gone.
-- An optional "Up Next" bumper plays between programs.
+- An optional "Up Next" card plays before a different show or film: its artwork with a slow zoom, the title, the episode or year, and your own logo (the same `banner-logo.png`).
 - Optional station idents and commercials from your own clips play between programs (see below).
 - A program with no audio in your preferred language gets that language's text subtitles drawn into the picture. Episodes with neither are skipped on shuffled channels.
 - Your own watermark (`CablePackage/watermark.png`, transparent) fades into the corner for 15 seconds every 10 minutes. No file, no watermark.
