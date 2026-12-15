@@ -233,6 +233,7 @@
                             <p class="cf-hint">Per show / movie: open a channel and use <b>⋯ → End credits → Leave alone</b> on its card. The tag <code>cable:keep-credits</code> does the same.</p>
 
                             <h3>Bumpers</h3>
+                            <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="SubtitlesForForeignAudio" /><span>Subtitles on programs without audio in your preferred language</span></label></div>
                             <div class="checkboxContainer"><label><input is="emby-checkbox" type="checkbox" id="ShowBumpers" /><span>"Up Next" bumper before a new show or movie</span></label></div>
                             <div class="inputContainer"><input is="emby-input" type="number" id="BumperSeconds" min="2" max="15" label="Bumper length (seconds)" /></div>
                             <div class="inputContainer"><input is="emby-input" type="number" id="BumperVolumeDb" min="-40" max="6" label="Stinger volume (dB, negative = quieter)" /></div>
@@ -1086,6 +1087,7 @@
                         $('#TrimCredits').checked = config.TrimCredits;
                         $('#CreditsKeepSecondsTv').value = config.CreditsKeepSecondsTv;
                         $('#CreditsKeepSecondsMovie').value = config.CreditsKeepSecondsMovie;
+                        $('#SubtitlesForForeignAudio').checked = config.SubtitlesForForeignAudio;
                         $('#ShowBumpers').checked = config.ShowBumpers;
                         $('#BumperSeconds').value = config.BumperSeconds;
                         $('#BumperVolumeDb').value = config.BumperVolumeDb;
@@ -1122,6 +1124,7 @@
                         config.CreditsKeepSecondsTv = isNaN(kt) ? 10 : kt;
                         var km = parseInt($('#CreditsKeepSecondsMovie').value, 10);
                         config.CreditsKeepSecondsMovie = isNaN(km) ? 60 : km;
+                        config.SubtitlesForForeignAudio = $('#SubtitlesForForeignAudio').checked;
                         config.ShowBumpers = $('#ShowBumpers').checked;
                         config.BumperSeconds = parseInt($('#BumperSeconds').value, 10) || 5;
                         var bv = parseInt($('#BumperVolumeDb').value, 10);

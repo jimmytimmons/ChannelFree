@@ -66,6 +66,9 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Preferred audio languages for channel streams, in order (ISO codes, comma-separated). Files whose first track is another language switch to these.</summary>
     public string PreferredAudioLanguages { get; set; } = "eng,en";
 
+    /// <summary>Draw subtitles into the picture when a program has no audio in a preferred language (0.9.9).</summary>
+    public bool SubtitlesForForeignAudio { get; set; } = true;
+
     // ---- credits (0.8)
 
     /// <summary>Cut end credits short when a credits marker exists (Intro Skipper / "Credits" chapter).</summary>

@@ -672,6 +672,14 @@ public static class ChannelScheduler
             .OrderBy(e => (e.ParentIndexNumber ?? 1) == 0 ? int.MaxValue : e.ParentIndexNumber ?? 1) // specials last
             .ThenBy(e => e.IndexNumber ?? int.MaxValue)
             .ToList();
+
+        // Leave out episodes nobody could follow (foreign audio, no subtitles), unless the whole show is like that.
+        var followable = ordered.Where(Subtitles.CanFollow).ToList();
+        if (followable.Count > 0)
+        {
+            ordered = followable;
+        }
+
         if (ordered.Count == 0)
         {
             return new List<Guid> { seriesId };
@@ -686,7 +694,7 @@ public static class ChannelScheduler
         // New episodes since last time join the current shuffle right away.
         var allIds = ordered.Select(e => e.Id).ToList();
         var allowed = allIds.ToHashSet();
-        deck.RemoveAll(id => !_index.Playable.ContainsKey(id) || (years is not null && !allowed.Contains(id)));
+        deck.RemoveAll(id => !_index.Playable.ContainsKey(id) || !allowed.Contains(id));
         if (state.Known.TryGetValue(key, out var known) && deck.Count > 0)
         {
             var knownSet = known.ToHashSet();

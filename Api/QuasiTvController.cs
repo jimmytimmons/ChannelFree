@@ -283,6 +283,8 @@ public class QuasiTvController : ControllerBase
         var useHw = Config.UseHardwareEncoding && System.IO.File.Exists(Config.VaapiDevice);
         var bumperBroken = false;
         var badClips = new HashSet<string>(StringComparer.Ordinal);
+        var subsWaited = new HashSet<string>(StringComparer.Ordinal); // tracks this stream already held a moment for
+        var subsBroken = new HashSet<Guid>(); // programs whose subtitles made ffmpeg fail
 
         try
         {
@@ -322,9 +324,14 @@ public class QuasiTvController : ControllerBase
                 var banner = string.Empty;
                 var bumperRun = false;
                 var clipRun = false;
+                var subtitles = string.Empty;
 
                 try
                 {
+                    // Copying a subtitle track out of a big file takes a few seconds, so it starts during the ident or bumper.
+                    var track = subsBroken.Contains(slot.Item.Id) ? null : SubtitleTrack(slot.Item);
+                    var subsJob = track is null ? null : Subtitles.Prepare(track, _mediaEncoder.EncoderPath, _logger);
+
                     if (clip is not null && !badClips.Contains(clip.Path) && System.IO.File.Exists(clip.Path))
                     {
                         clipRun = true;
@@ -353,6 +360,28 @@ public class QuasiTvController : ControllerBase
                         }
                         else
                         {
+                            if (subsJob is not null)
+                            {
+                                if (!subsJob.IsCompleted && subsWaited.Add(track!.Key))
+                                {
+                                    // Tuned in mid-program: hold briefly, then pick up at the right moment.
+                                    await Task.WhenAny(subsJob, Task.Delay(SubtitleHold, run.Token)).ConfigureAwait(false);
+                                    run.Token.ThrowIfCancellationRequested();
+                                    streamSeconds += (DateTime.UtcNow - started).TotalSeconds;
+                                    continue;
+                                }
+
+                                if (!subsJob.IsCompleted)
+                                {
+                                    // Still reading: start without them and switch over once they're there.
+                                    _ = SwitchWhenReady(subsJob, run);
+                                }
+                                else if (await subsJob.ConfigureAwait(false) is { } assFile)
+                                {
+                                    subtitles = Subtitles.Filter(assFile, itemOffset);
+                                }
+                            }
+
                             if (showBanner)
                             {
                                 showBanner = false;
@@ -366,8 +395,8 @@ public class QuasiTvController : ControllerBase
                                 }
                             }
 
-                            _logger.LogInformation("QuasiTV: {Channel} playing {Title} from {Offset:hh\\:mm\\:ss}{Trim} ({Encoder})", channel.Name, slot.Item.Name, itemOffset, slot.Trimmed ? $", credits cut at {slot.Play:hh\\:mm\\:ss}" : string.Empty, useHw ? "vaapi" : "x264");
-                            await RunFfmpeg(slot.Item.Path, AudioMap(slot.Item), itemOffset, slot.Trimmed ? remaining : null, streamSeconds, useHw, banner, run.Token).ConfigureAwait(false);
+                            _logger.LogInformation("QuasiTV: {Channel} playing {Title} from {Offset:hh\\:mm\\:ss}{Trim}{Subs} ({Encoder})", channel.Name, slot.Item.Name, itemOffset, slot.Trimmed ? $", credits cut at {slot.Play:hh\\:mm\\:ss}" : string.Empty, subtitles.Length > 0 ? ", with subtitles" : string.Empty, useHw ? "vaapi" : "x264");
+                            await RunFfmpeg(slot.Item.Path, AudioMap(slot.Item), itemOffset, slot.Trimmed ? remaining : null, streamSeconds, useHw, subtitles + banner, run.Token).ConfigureAwait(false);
                         }
                     }
                 }
@@ -413,6 +442,13 @@ public class QuasiTvController : ControllerBase
                     {
                         _logger.LogWarning("QuasiTV: bumper failed on {Channel}; skipping bumpers for this stream", channel.Name);
                         bumperBroken = true;
+                        continue;
+                    }
+
+                    if (subtitles.Length > 0)
+                    {
+                        _logger.LogWarning("QuasiTV: stream with subtitles failed on {Title}; retrying without them", slot.Item.Name);
+                        subsBroken.Add(slot.Item.Id);
                         continue;
                     }
 
@@ -667,6 +703,40 @@ public class QuasiTvController : ControllerBase
         {
             _logger.LogDebug(ex, "QuasiTV: no stream info for {Item}; using the first audio track", item.Name);
             return "0:a:0?";
+        }
+    }
+
+    /// <summary>How long a viewer tuning in waits for subtitles before the program starts without them.</summary>
+    private static readonly TimeSpan SubtitleHold = TimeSpan.FromSeconds(5);
+
+    private Subtitles.Track? SubtitleTrack(BaseItem item)
+    {
+        try
+        {
+            return Subtitles.For(item);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "QuasiTV: no subtitle info for {Item}", item.Name);
+            return null;
+        }
+    }
+
+    /// <summary>Restart the running program in place once its subtitles are ready.</summary>
+    private static async Task SwitchWhenReady(Task<string?> job, CancellationTokenSource run)
+    {
+        if (await job.ConfigureAwait(false) is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await run.CancelAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // that program is already over
         }
     }
 
