@@ -14,7 +14,7 @@ public sealed class Clip
 
     public long Ticks { get; set; }
 
-    /// <summary>"ident" or "commercial" (for the log).</summary>
+    /// <summary>"ident", "commercial" or "message" (for the log).</summary>
     public string Kind { get; set; } = "ident";
 
     [JsonIgnore]
@@ -58,6 +58,16 @@ public static class Clips
         catch (Exception)
         {
             // read-only config folder: clips simply stay off
+        }
+    }
+
+    /// <summary>One clip by its path, or null when it is missing or not usable.</summary>
+    public static Clip? Read(string file, string kind)
+    {
+        lock (Gate)
+        {
+            var ticks = File.Exists(file) ? LengthTicks(file) : 0;
+            return ticks > 0 ? new Clip { Path = file, Ticks = ticks, Kind = kind } : null;
         }
     }
 

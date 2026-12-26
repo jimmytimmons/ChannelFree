@@ -91,6 +91,27 @@ Separate from the channels: when someone plays a movie from the library, Channel
 - Seasonal clips: put them in a folder inside the pre-roll folder whose name starts with two dates, `MM-DD_MM-DD`, for example `12-01_12-26 Christmas`. From the first date to the second (both included, every year) only that folder's clips play; the rest of the year they never play. `12-27_01-02` runs over New Year. The dates follow the time zone in the plugin's settings.
 - It works on clients that ask the server for intros ("cinema mode"): the web client and the official TV apps do; some third-party apps don't, and viewers can switch cinema mode off in their own playback settings.
 
+**Messages of your own (an API, no page yet):**
+
+A message ("Happy New Year", "Going dark at 10 tonight") takes the place of a station ident from one moment to another. The schedule and the guide don't change, so it is on the air at the next break.
+
+- Put one or more clips without words in `CablePackage/looks/`, one MP4 each (H.264 with AAC sound, 1280x720). The name without `.mp4` is the look's key: lowercase letters, digits and dashes.
+- Every call needs an administrator or an API key:
+
+| Call | Does |
+|---|---|
+| `GET /QuasiTV/admin/messages` | the looks, and every message: on or not, how often and when it was last shown |
+| `GET /QuasiTV/admin/messages/channels` | the channels that are on, with their breaks a day |
+| `POST /QuasiTV/admin/messages/{id}/clip` | `{"look": "...", "picture": "<base64>"}`: lays a transparent 1280x720 PNG with your words over the look |
+| `GET /QuasiTV/admin/messages/{id}/clip` | the clip that came out |
+| `PUT /QuasiTV/admin/messages/{id}` | `{"name", "startUtc", "endUtc", "channels", "every", "beforeFilms"}`; leave `channels` out for all of them, `every: 2` is every other break |
+| `DELETE /QuasiTV/admin/messages/{id}` | takes it off and deletes its clip |
+
+- You choose the `id`: 8 to 40 lowercase letters and digits.
+- A message only replaces an ident of its own length (within a second), so make the looks as long as your idents. Without idents there is nothing to replace. If a message's clip is missing or broken, the ident plays.
+- Several messages at once take turns.
+- With `beforeFilms`, the message plays before movies instead of the usual pre-roll while it is on. That needs film pre-rolls (above) switched on; its clip goes in a `Messages` folder inside the pre-roll folder, which never plays as an everyday pre-roll.
+
 **Tags you can add in Jellyfin's metadata editor:**
 - `cable:<channel key>` adds a title to a channel.
 - `cable:exclude` keeps a title off every channel.

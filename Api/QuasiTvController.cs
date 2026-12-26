@@ -309,6 +309,7 @@ public class QuasiTvController : ControllerBase
                 var offset = now - slot.StartUtc;
                 // A slot is: clips from disk (ident, commercials), then the bumper, then the item.
                 var clip = slot.ClipAt(offset, out var clipOffset);
+                var onAir = clip?.Kind == "ident" ? MessageFor(channel, slot, clip, now, badClips) ?? clip : clip;
                 var preRoll = slot.ClipsLength + slot.Bumper;
                 var inBumper = clip is null && offset < preRoll;
                 var itemOffset = offset < preRoll ? TimeSpan.Zero : offset - preRoll;
@@ -336,11 +337,11 @@ public class QuasiTvController : ControllerBase
                     var track = subsBroken.Contains(slot.Item.Id) ? null : SubtitleTrack(slot.Item);
                     var subsJob = track is null ? null : Subtitles.Prepare(track, _mediaEncoder.EncoderPath, _logger);
 
-                    if (clip is not null && !badClips.Contains(clip.Path) && System.IO.File.Exists(clip.Path))
+                    if (onAir is not null && !badClips.Contains(onAir.Path) && System.IO.File.Exists(onAir.Path))
                     {
                         clipRun = true;
-                        _logger.LogInformation("QuasiTV: {Channel} {Kind} -> {Clip}", channel.Name, clip.Kind, Path.GetFileName(clip.Path));
-                        await RunFfmpeg(clip.Path, "0:a:0?", clipOffset, null, streamSeconds, useHw, string.Empty, run.Token).ConfigureAwait(false);
+                        _logger.LogInformation("QuasiTV: {Channel} {Kind} -> {Clip}", channel.Name, onAir.Kind, Path.GetFileName(onAir.Path));
+                        await RunFfmpeg(onAir.Path, "0:a:0?", clipOffset, null, streamSeconds, useHw, string.Empty, run.Token).ConfigureAwait(false);
                     }
 
                     if (inBumper && !bumperBroken)
@@ -445,8 +446,8 @@ public class QuasiTvController : ControllerBase
                         // Joining in a clip's last moments is naturally a very short run; only a clip that had time to play counts as broken.
                         if (remaining > TimeSpan.FromSeconds(2))
                         {
-                            _logger.LogWarning("QuasiTV: clip {Clip} failed on {Channel}; skipping it for this stream", clip!.Path, channel.Name);
-                            badClips.Add(clip.Path);
+                            _logger.LogWarning("QuasiTV: clip {Clip} failed on {Channel}; skipping it for this stream", onAir!.Path, channel.Name);
+                            badClips.Add(onAir.Path);
                         }
                         else
                         {
@@ -539,6 +540,21 @@ public class QuasiTvController : ControllerBase
         }
 
         _logger.LogInformation("QuasiTV: stream for {Channel} ended", channel.Name);
+    }
+
+    /// <summary>A message of yours that takes the place of this ident, or null. Whatever goes wrong with one, the ident plays.</summary>
+    private Clip? MessageFor(QuasiChannel channel, Slot slot, Clip ident, DateTime now, HashSet<string> badClips)
+    {
+        try
+        {
+            var message = Messages.ForBreak(channel.Def.Key, slot.StartUtc, ident, now, _logger);
+            return message is null || badClips.Contains(message.Path) ? null : message;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "QuasiTV: no message in this break on {Channel}", channel.Name);
+            return null;
+        }
     }
 
     /// <summary>Play one library item from <paramref name="offset"/>. If <paramref name="playFor"/> is set (credits cut short),
