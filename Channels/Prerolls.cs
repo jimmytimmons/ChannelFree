@@ -44,9 +44,16 @@ public sealed class Prerolls : IIntroProvider
             // A clip the viewer may not open would stop playback on some clients, so those viewers get none.
             // Dated folders ("12-01_12-26 Christmas") take over while they are in season, see Seasons.
             var folder = Folder(cfg);
-            var ids = Seasons.Choose(List(folder), folder, Today(cfg))
-                .Where(id => BaseItem.LibraryManager.GetItemById<BaseItem>(id, user) is not null)
-                .ToList();
+            // A message of your own (see Messages) comes before both while it is on.
+            // The library can go on listing a clip for a while after its file is gone.
+            var clips = List(folder).Where(c => File.Exists(c.Path)).ToList();
+            var ids = Mine(clips, folder, Messages.BeforeFilms(DateTime.UtcNow));
+            if (ids.Count == 0)
+            {
+                ids = Seasons.Choose(clips.Where(c => Messages.FilmClipOf(folder, c.Path) is null), folder, Today(cfg));
+            }
+
+            ids = ids.Where(id => BaseItem.LibraryManager.GetItemById<BaseItem>(id, user) is not null).ToList();
             var pick = Pick(ids, _last, Random.Shared.Next());
             if (pick is null)
             {
@@ -103,6 +110,12 @@ public sealed class Prerolls : IIntroProvider
         var pool = ids.Count > 1 ? ids.Where(i => i != last).ToList() : ids;
         return pool[(int)((uint)roll % (uint)pool.Count)];
     }
+
+    /// <summary>The clips of the messages that are on.</summary>
+    public static List<T> Mine<T>(IEnumerable<(string Path, T Value)> clips, string folder, IReadOnlyList<string> on)
+        => on.Count == 0
+            ? new List<T>()
+            : clips.Where(c => Messages.FilmClipOf(folder, c.Path) is { Length: > 0 } id && on.Contains(id)).Select(c => c.Value).ToList();
 
     private static string Folder(PluginConfiguration cfg) => (cfg.FilmPrerollFolder ?? string.Empty).Trim();
 
