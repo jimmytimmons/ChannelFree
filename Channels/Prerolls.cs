@@ -45,7 +45,8 @@ public sealed class Prerolls : IIntroProvider
             // Dated folders ("12-01_12-26 Christmas") take over while they are in season, see Seasons.
             var folder = Folder(cfg);
             // A message of your own (see Messages) comes before both while it is on.
-            var clips = List(folder);
+            // The library can go on listing a clip for a while after its file is gone.
+            var clips = List(folder).Where(c => File.Exists(c.Path)).ToList();
             var ids = Mine(clips, folder, Messages.BeforeFilms(DateTime.UtcNow));
             if (ids.Count == 0)
             {

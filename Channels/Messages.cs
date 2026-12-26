@@ -158,9 +158,17 @@ public static partial class Messages
     /// <summary>Ids of the messages that play before films right now.</summary>
     public static IReadOnlyList<string> BeforeFilms(DateTime now)
     {
-        lock (Gate)
+        try
         {
-            return Load().Where(m => m.BeforeFilms && m.OnAt(now)).Select(m => m.Id).ToList();
+            lock (Gate)
+            {
+                return Load().Where(m => m.BeforeFilms && m.OnAt(now)).Select(m => m.Id).ToList();
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            // A list that can't be read must not cost anyone the usual pre-roll.
+            return Array.Empty<string>();
         }
     }
 
@@ -178,24 +186,47 @@ public static partial class Messages
     }
 
     /// <summary>Save when and where a message is shown. Its clip has to be there already.</summary>
-    public static void Set(Message m, string filmFolder, ILibraryMonitor monitor)
+    public static void Set(Message m, string filmFolder, ILibraryMonitor monitor, ILogger logger)
     {
+        var now = DateTime.UtcNow;
+        lock (Gate)
+        {
+            // Only those still to come or on count; the ones that are over are a line in a file.
+            if (Load().Count(x => x.Id != m.Id && x.EndUtc > now) >= MaxMessages)
+            {
+                throw new InvalidOperationException("There are too many messages; delete some first.");
+            }
+        }
+
+        // The copy for films comes first: if that fails nothing is on yet, and whoever asked is told so.
+        var films = m.BeforeFilms && m.EndUtc > now;
+        if (films)
+        {
+            PlaceFilmClip(m, filmFolder, monitor);
+        }
+
         lock (Gate)
         {
             var all = Load();
             var old = all.FirstOrDefault(x => x.Id == m.Id);
-            if (old is null && all.Count >= MaxMessages)
-            {
-                throw new InvalidOperationException("There are too many messages; delete some first.");
-            }
-
             var next = Copy(m);
             next.Shown = old?.Shown ?? 0;
             next.LastShownUtc = old?.LastShownUtc;
             Save(all.Where(x => x.Id != m.Id).Append(next).ToList());
         }
 
-        PlaceFilmClip(m, filmFolder, monitor);
+        if (!films)
+        {
+            try
+            {
+                RemoveFilmClip(m.Id, filmFolder, monitor);
+            }
+            catch (Exception ex)
+            {
+                // It is off already; a copy that stays behind plays nowhere.
+                logger.LogWarning(ex, "QuasiTV: couldn't remove a message's copy for films");
+            }
+        }
     }
 
     /// <summary>Take a message off and delete its clip.</summary>
@@ -253,13 +284,15 @@ public static partial class Messages
             }
 
             File.Move(part, ClipPath(id), overwrite: true);
-            return null;
+
+            // Read here once, so a clip that would never be shown is found out now and not in the middle of a break.
+            return Clips.Read(ClipPath(id), "message") is null ? "The clip can't be read." : null;
         }
         finally
         {
-            Making.Release();
             TryDelete(words);
             TryDelete(part);
+            Making.Release();
         }
     }
 
@@ -335,8 +368,7 @@ public static partial class Messages
     /// <summary>Films only take library items as pre-rolls, so the clip is copied into the pre-roll library's folder.</summary>
     private static void PlaceFilmClip(Message m, string filmFolder, ILibraryMonitor monitor)
     {
-        RemoveFilmClip(m.Id, m.BeforeFilms ? string.Empty : filmFolder, monitor);
-        if (!m.BeforeFilms || filmFolder.Length == 0 || !Directory.Exists(filmFolder))
+        if (filmFolder.Length == 0 || !Directory.Exists(filmFolder))
         {
             return;
         }

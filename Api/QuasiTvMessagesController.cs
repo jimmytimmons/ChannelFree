@@ -150,7 +150,8 @@ public class QuasiTvMessagesController : ControllerBase
                 BeforeFilms = req.BeforeFilms
             },
             FilmFolder,
-            _monitor);
+            _monitor,
+            _logger);
         return NoContent();
     }
 
