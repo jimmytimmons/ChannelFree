@@ -21,15 +21,19 @@ public sealed class RecordWatcher : IHostedService, IDisposable
 
     private readonly ILiveTvManager _liveTv;
     private readonly ILibraryManager _library;
+    private readonly IMediaSourceManager _sources;
+    private readonly string _cachePath;
     private readonly ILogger<RecordWatcher> _logger;
     private readonly HashSet<string> _handled = new(StringComparer.Ordinal);
     private CancellationTokenSource? _cts;
     private Task? _loop;
 
-    public RecordWatcher(ILiveTvManager liveTv, ILibraryManager library, ITaskManager tasks, IApplicationPaths paths, ILogger<RecordWatcher> logger)
+    public RecordWatcher(ILiveTvManager liveTv, ILibraryManager library, IMediaSourceManager sources, ITaskManager tasks, IApplicationPaths paths, ILogger<RecordWatcher> logger)
     {
         _liveTv = liveTv;
         _library = library;
+        _sources = sources;
+        _cachePath = paths.CachePath;
         _logger = logger;
         GuideRefresher.Init(tasks, paths.CachePath, logger, library);
     }
@@ -63,8 +67,10 @@ public sealed class RecordWatcher : IHostedService, IDisposable
                             {
                                 GuideRefresher.Request(waitUntilIdle: true);
                             }
+
+                            await FirstLook.Save(_library, _sources, _cachePath, _logger, _cts.Token).ConfigureAwait(false);
                         }
-                        catch (Exception ex)
+                        catch (Exception ex) when (ex is not OperationCanceledException)
                         {
                             _logger.LogDebug(ex, "QuasiTV: library check failed");
                         }

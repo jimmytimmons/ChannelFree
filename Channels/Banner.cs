@@ -121,13 +121,14 @@ public static class Banner
                 + Text(nextText, name, nextSize, Soft, margin + after, 48 * u);
         }
 
-        // Wider than any picture: whatever sticks out is cut off.
-        const int Wide = 4096;
+        // Wider than the picture, whose exact width isn't known here: whatever sticks out is cut off.
+        var wide = (int)Math.Min(4096, Math.Ceiling(Math.Max(width, height * 16 / 9.0) * 0.75) * 2);
         var layers = "[bn0];"
-            + $"color=c=black:s=16x{shade}:r=30:d={N(seconds)},format=rgba,"
+            // The shade is worked out once, faded while it is still narrow, and only then widened.
+            + $"color=c=black:s=16x{shade}:r=30:d={N(seconds)},format=rgba,trim=end_frame=1,"
             + $"geq=r='if(gte(Y,H-{bar}),75,10)':g='if(gte(Y,H-{bar}),75,10)':b='if(gte(Y,H-{bar}),80,14)':a='if(gte(Y,H-{bar}),245,235*Y/H)',"
-            + $"scale={Wide}:{shade}:flags=neighbor{fades}[bns];"
-            + $"color=c={Accent}:s={Wide}x{bar}:r=30:d={N(seconds)},format=rgba{fades}[bnp];"
+            + $"loop=loop=-1:size=1,setpts=N/(30*TB),trim=duration={N(seconds)}{fades},scale={wide}:{shade}:flags=neighbor[bns];"
+            + $"color=c={Accent}:s={wide}x{bar}:r=30:d={N(seconds)},format=rgba{fades}[bnp];"
             + "[bn0][bns]overlay=x=0:y=H-h:eof_action=pass[bn1];"
             + $"[bn1][bnp]overlay=x='W*{N(progress)}-w':y=H-h:eof_action=pass";
         if (logo is not null)

@@ -44,9 +44,13 @@ public static class Watermark
         var turn = $"mod({clock},{N(every)})";
         var level = $"gte({clock},0)*clip(min({turn},{N(seconds)}-{turn})/{N(Fade)},0,1)";
 
+        // Nothing is drawn until the mark is due: working out an invisible one slows down the first seconds after tuning in.
+        var since = offset.TotalSeconds - FirstAt;
+        var due = since < 0 ? -since : since % every < seconds ? 0 : every - (since % every);
+
         // One still picture repeated for ever; only its transparency changes. Drawn small first, so that costs next to nothing.
         return "[wmbase];"
-            + $"movie=filename='{Subtitles.Escape(file)}',scale=-1:{height},format=rgba,loop=loop=-1:size=1,setpts=N/(10*TB),"
+            + $"movie=filename='{Subtitles.Escape(file)}',scale=-1:{height},format=rgba,loop=loop=-1:size=1,setpts=(N/10+{N(due)})/TB,"
             + $"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*{level}'[wm];"
             + $"[wmbase][wm]overlay=x=W-w-{margin}:y=H-h-{margin}:shortest=1";
     }

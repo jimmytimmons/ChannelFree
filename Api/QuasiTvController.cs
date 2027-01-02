@@ -673,7 +673,9 @@ public class QuasiTvController : ControllerBase
 
         args.AddRange(new[]
         {
-            "-g", "60",
+            // A place to cut every 1.5 s. Jellyfin hands the TV pieces of 3 s and waits for three of them: with 2 s between
+            // cuts those held 10 s of program, now 9.
+            "-g", "45",
             "-b:v", kbps.ToString(inv) + "k", "-maxrate", (kbps * 3 / 2).ToString(inv) + "k", "-bufsize", (kbps * 2).ToString(inv) + "k",
             "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "192k",
             "-sn", "-dn",
