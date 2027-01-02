@@ -80,7 +80,11 @@ public sealed class QuasiChannel
 /// </summary>
 public static class ChannelScheduler
 {
-    private static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(10);
+    /// <summary>How often <see cref="Refresh"/> runs (see RecordWatcher).</summary>
+    public static readonly TimeSpan RefreshEvery = TimeSpan.FromMinutes(15);
+
+    /// <summary>Longer than <see cref="RefreshEvery"/>, so a viewer never finds an expired list and waits while the library is read.</summary>
+    private static readonly TimeSpan CacheFor = RefreshEvery + TimeSpan.FromMinutes(10);
     private static readonly TimeSpan Ahead = TimeSpan.FromDays(3);
     private static readonly TimeSpan ExtendWhenBelow = TimeSpan.FromDays(2);
     private static readonly TimeSpan KeepBehind = TimeSpan.FromHours(12);
@@ -93,6 +97,7 @@ public static class ChannelScheduler
     private static List<QuasiChannel>? _channels;
     private static LibraryIndex? _index;
     private static DateTime _builtAt;
+    private static int _edits; // counts Invalidate calls, so a list read before an edit is not put in place after it
 
     private static PluginConfiguration Config => Plugin.Instance!.Configuration;
 
@@ -104,50 +109,78 @@ public static class ChannelScheduler
         {
             if (_channels is null || _index is null || DateTime.UtcNow - _builtAt > CacheFor)
             {
-                _index = LibraryIndex.Build(library);
-                if (!Config.StarterLineupDone && ChannelRules.PickStarterLineup(_index, Config))
-                {
-                    Config.StarterLineupDone = true;
-                    Plugin.Instance!.SaveConfiguration();
-                }
-
-                _channels = ChannelRules.AllDefs(_index, Config)
-                    .Where(def => ChannelRules.IsEnabled(def, Config))
-                    .Select(def =>
-                    {
-                        var o = ChannelRules.Override(Config, def.Key);
-                        var perShow = (o?.ShowBlocks ?? new List<ShowBlock>()).Where(b => b.Count > 0).GroupBy(b => b.SeriesId).ToDictionary(g => g.Key, g => g.Last().Count);
-                        var pool = ChannelRules.Pool(def, _index, Config);
-                        Dictionary<Guid, double>? weights = null;
-                        if (o?.Weighted == true)
-                        {
-                            var idx = _index;
-                            var ranked = ChannelRules.EffectiveRanking(pool.Select(u => u.Id), o.Ranking, id =>
-                                idx.SeriesById.TryGetValue(id, out var sr) ? sr.SortName ?? sr.Name ?? string.Empty
-                                : idx.Playable.TryGetValue(id, out var it) ? it.SortName ?? it.Name ?? string.Empty : string.Empty);
-                            weights = ChannelRules.RankWeights(ranked);
-                        }
-
-                        if (weights is null && def.Years is { } years)
-                        {
-                            // A show's share grows with the square root of its episodes in the window: long runs
-                            // are on more often without taking the channel over, short runs don't repeat all day.
-                            var idx = _index;
-                            weights = pool.Where(u => u.IsSeries).ToDictionary(
-                                u => u.Id,
-                                u => Math.Sqrt(Math.Max(1, EpisodesOf(idx, u.Id, years).Count)));
-                        }
-
-                        return new QuasiChannel(def, pool, ChannelRules.InOrder(def, Config), o?.EpisodesInARow ?? 1, perShow, weights);
-                    })
-                    .Where(c => c.Pool.Count > 0)
-                    .OrderBy(c => c.Number)
-                    .ToList();
+                (_index, _channels) = Read(library);
                 _builtAt = DateTime.UtcNow;
             }
 
             return _channels;
         }
+    }
+
+    /// <summary>Read the library again and then swap the new list in. Reading takes seconds in a big library, so it happens
+    /// outside the lock: whoever tunes in meanwhile gets the list that is there.</summary>
+    public static void Refresh(ILibraryManager library)
+    {
+        int edits;
+        lock (Gate)
+        {
+            edits = _edits;
+        }
+
+        var (index, channels) = Read(library);
+        lock (Gate)
+        {
+            if (edits == _edits)
+            {
+                _index = index;
+                _channels = channels;
+                _builtAt = DateTime.UtcNow;
+            }
+        }
+    }
+
+    private static (LibraryIndex Index, List<QuasiChannel> Channels) Read(ILibraryManager library)
+    {
+        var index = LibraryIndex.Build(library);
+        if (!Config.StarterLineupDone && ChannelRules.PickStarterLineup(index, Config))
+        {
+            Config.StarterLineupDone = true;
+            Plugin.Instance!.SaveConfiguration();
+        }
+
+        var channels = ChannelRules.AllDefs(index, Config)
+            .Where(def => ChannelRules.IsEnabled(def, Config))
+            .Select(def =>
+            {
+                var o = ChannelRules.Override(Config, def.Key);
+                var perShow = (o?.ShowBlocks ?? new List<ShowBlock>()).Where(b => b.Count > 0).GroupBy(b => b.SeriesId).ToDictionary(g => g.Key, g => g.Last().Count);
+                var pool = ChannelRules.Pool(def, index, Config);
+                Dictionary<Guid, double>? weights = null;
+                if (o?.Weighted == true)
+                {
+                    var idx = index;
+                    var ranked = ChannelRules.EffectiveRanking(pool.Select(u => u.Id), o.Ranking, id =>
+                        idx.SeriesById.TryGetValue(id, out var sr) ? sr.SortName ?? sr.Name ?? string.Empty
+                        : idx.Playable.TryGetValue(id, out var it) ? it.SortName ?? it.Name ?? string.Empty : string.Empty);
+                    weights = ChannelRules.RankWeights(ranked);
+                }
+
+                if (weights is null && def.Years is { } years)
+                {
+                    // A show's share grows with the square root of its episodes in the window: long runs
+                    // are on more often without taking the channel over, short runs don't repeat all day.
+                    var idx = index;
+                    weights = pool.Where(u => u.IsSeries).ToDictionary(
+                        u => u.Id,
+                        u => Math.Sqrt(Math.Max(1, EpisodesOf(idx, u.Id, years).Count)));
+                }
+
+                return new QuasiChannel(def, pool, ChannelRules.InOrder(def, Config), o?.EpisodesInARow ?? 1, perShow, weights);
+            })
+            .Where(c => c.Pool.Count > 0)
+            .OrderBy(c => c.Number)
+            .ToList();
+        return (index, channels);
     }
 
     /// <summary>Force a rebuild on next access (after library or editor changes).</summary>
@@ -167,6 +200,7 @@ public static class ChannelScheduler
         lock (Gate)
         {
             _channels = null;
+            _edits++;
         }
     }
 

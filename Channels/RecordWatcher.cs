@@ -51,7 +51,7 @@ public sealed class RecordWatcher : IHostedService, IDisposable
                         try
                         {
                             // Rebuild channels from the library, notice new titles/episodes, re-plan past the next few hours.
-                            ChannelScheduler.Invalidate();
+                            ChannelScheduler.Refresh(_library);
                             var now = DateTime.UtcNow;
                             foreach (var ch in ChannelScheduler.GetChannels(_library))
                             {
@@ -69,7 +69,7 @@ public sealed class RecordWatcher : IHostedService, IDisposable
                             _logger.LogDebug(ex, "QuasiTV: library check failed");
                         }
 
-                        await Task.Delay(TimeSpan.FromMinutes(15), _cts.Token).ConfigureAwait(false);
+                        await Task.Delay(ChannelScheduler.RefreshEvery, _cts.Token).ConfigureAwait(false);
                     }
                 }
                 catch (OperationCanceledException)
