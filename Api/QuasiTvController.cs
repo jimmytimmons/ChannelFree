@@ -279,7 +279,7 @@ public class QuasiTvController : ControllerBase
         var showBanner = true; // info banner on the first program after tuning in
         DateTime? bannerSince = null;
         var workDir = Path.Combine(Path.GetTempPath(), "cablepackage", Guid.NewGuid().ToString("N"));
-        double streamSeconds = 0; // running output timestamp, so items join into one continuous stream
+        var clock = new StreamClock(); // how far ahead the stream is, and its running timestamp, so items join into one continuous stream
         var quickExits = 0;
         var useHw = Config.UseHardwareEncoding && System.IO.File.Exists(Config.VaapiDevice);
         var bumperBroken = false;
@@ -292,7 +292,7 @@ public class QuasiTvController : ControllerBase
         {
             while (!ct.IsCancellationRequested)
             {
-                var now = DateTime.UtcNow;
+                var now = clock.Position(DateTime.UtcNow);
                 var slot = ChannelScheduler.Current(channel, now);
                 if (slot is null)
                 {
@@ -323,10 +323,13 @@ public class QuasiTvController : ControllerBase
                 using var run = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 active.CurrentRun = run;
                 var switched = false;
+                var progress = new FfmpegProgress();
+                Task<string?>? subsSwitch = null; // set when the program is to restart in place once its subtitles are there
                 var started = DateTime.UtcNow;
                 var banner = string.Empty;
                 var bumperRun = false;
                 var clipRun = false;
+                var held = false;
                 var subtitles = string.Empty;
                 string? subsFile = null;
                 var watermark = string.Empty;
@@ -341,7 +344,7 @@ public class QuasiTvController : ControllerBase
                     {
                         clipRun = true;
                         _logger.LogInformation("QuasiTV: {Channel} {Kind} -> {Clip}", channel.Name, onAir.Kind, Path.GetFileName(onAir.Path));
-                        await RunFfmpeg(onAir.Path, "0:a:0?", clipOffset, null, streamSeconds, useHw, string.Empty, run.Token).ConfigureAwait(false);
+                        await RunFfmpeg(onAir.Path, "0:a:0?", clipOffset, null, clock, progress, useHw, string.Empty, run.Token).ConfigureAwait(false);
                     }
 
                     if (inBumper && !bumperBroken)
@@ -352,7 +355,7 @@ public class QuasiTvController : ControllerBase
                         {
                             bumperRun = true;
                             _logger.LogInformation("QuasiTV: {Channel} bumper -> {Title}", channel.Name, slot.Item.Name);
-                            await RunBumper(bumperArgs, streamSeconds, useHw, run.Token).ConfigureAwait(false);
+                            await RunBumper(bumperArgs, clock, progress, useHw, run.Token).ConfigureAwait(false);
                         }
                     }
 
@@ -361,6 +364,7 @@ public class QuasiTvController : ControllerBase
                         if (inBumper || clip is not null)
                         {
                             // Bumper / clip unavailable: hold on the previous frame until the next part starts.
+                            held = true;
                             await Task.Delay(remaining, run.Token).ConfigureAwait(false);
                         }
                         else
@@ -372,13 +376,14 @@ public class QuasiTvController : ControllerBase
                                     // Tuned in mid-program: hold briefly, then pick up at the right moment.
                                     await Task.WhenAny(subsJob, Task.Delay(SubtitleHold, run.Token)).ConfigureAwait(false);
                                     run.Token.ThrowIfCancellationRequested();
-                                    streamSeconds += (DateTime.UtcNow - started).TotalSeconds;
+                                    clock.Held(DateTime.UtcNow - started);
                                     continue;
                                 }
 
                                 if (!subsJob.IsCompleted)
                                 {
                                     // Still reading: start without them and switch over once they're there.
+                                    subsSwitch = subsJob;
                                     _ = SwitchWhenReady(subsJob, run);
                                 }
                                 else if (await subsJob.ConfigureAwait(false) is { } assFile)
@@ -415,7 +420,7 @@ public class QuasiTvController : ControllerBase
 
                             watermark = watermarkBroken ? string.Empty : Watermark.Filter(channel.Def.Key, itemOffset, PictureHeight(slot.Item));
                             _logger.LogInformation("QuasiTV: {Channel} playing {Title} from {Offset:hh\\:mm\\:ss}{Trim}{Subs} ({Encoder})", channel.Name, slot.Item.Name, itemOffset, slot.Trimmed ? $", credits cut at {slot.Play:hh\\:mm\\:ss}" : string.Empty, subtitles.Length > 0 ? ", with subtitles" : string.Empty, useHw ? "vaapi" : "x264");
-                            await RunFfmpeg(slot.Item.Path, AudioMap(slot.Item), itemOffset, slot.Trimmed ? remaining : null, streamSeconds, useHw, subtitles + watermark + banner, run.Token).ConfigureAwait(false);
+                            await RunFfmpeg(slot.Item.Path, AudioMap(slot.Item), itemOffset, slot.Trimmed ? remaining : null, clock, progress, useHw, subtitles + watermark + banner, run.Token).ConfigureAwait(false);
                         }
                     }
                 }
@@ -428,18 +433,32 @@ public class QuasiTvController : ControllerBase
                     active.CurrentRun = null;
                 }
 
-                var ran = DateTime.UtcNow - started;
-                streamSeconds += ran.TotalSeconds;
+                var ended = DateTime.UtcNow;
+                if (held)
+                {
+                    clock.Held(ended - started);
+                }
+                else
+                {
+                    // Stopped halfway: the last reading is a moment old. Rather half a second too many than timestamps that go back.
+                    var sent = switched && progress.Sent > TimeSpan.Zero ? progress.Sent + TimeSpan.FromSeconds(0.5) : progress.Sent;
+                    clock.Sent(now, remaining, sent, ended, !switched);
+                }
 
                 if (switched)
                 {
+                    if (subsSwitch is not { IsCompletedSuccessfully: true, Result: not null })
+                    {
+                        clock.Jumped(); // Restart / Skip moved the schedule
+                    }
+
                     quickExits = 0;
                     continue;
                 }
 
                 // ffmpeg quit almost immediately: GPU encode problem, file shorter than its metadata, or unreadable.
                 var expectedMin = TimeSpan.FromSeconds(Math.Min(3, remaining.TotalSeconds * 0.5));
-                if (ran < expectedMin)
+                if (!held && progress.Sent < expectedMin)
                 {
                     if (clipRun)
                     {
@@ -559,7 +578,7 @@ public class QuasiTvController : ControllerBase
 
     /// <summary>Play one library item from <paramref name="offset"/>. If <paramref name="playFor"/> is set (credits cut short),
     /// stop there with a 1.5 s fade to black + audio fade.</summary>
-    private async Task RunFfmpeg(string path, string audioMap, TimeSpan offset, TimeSpan? playFor, double tsOffsetSeconds, bool useHw, string banner, CancellationToken ct)
+    private async Task RunFfmpeg(string path, string audioMap, TimeSpan offset, TimeSpan? playFor, StreamClock clock, FfmpegProgress progress, bool useHw, string banner, CancellationToken ct)
     {
         var inv = CultureInfo.InvariantCulture;
         var maxH = Math.Clamp(Config.MaxHeight, 360, 1080);
@@ -584,9 +603,10 @@ public class QuasiTvController : ControllerBase
         }
 
         var args = HwInit(useHw);
+        // Playback speed, after a head start: the TV has its first seconds to hand sooner and starts earlier.
+        args.AddRange(new[] { "-readrate", "1", "-readrate_initial_burst", clock.Burst.ToString("0.###", inv) });
         args.AddRange(new[]
         {
-            "-re",
             "-ss", offset.TotalSeconds.ToString("0.000", inv),
             "-i", path,
             "-map", "0:v:0", "-map", audioMap
@@ -603,12 +623,12 @@ public class QuasiTvController : ControllerBase
             args.AddRange(new[] { "-af", af });
         }
 
-        args.AddRange(EncoderArgs(useHw, tsOffsetSeconds));
-        await Pump(args, ct).ConfigureAwait(false);
+        args.AddRange(EncoderArgs(useHw, clock.StreamSeconds));
+        await Pump(args, progress, ct).ConfigureAwait(false);
     }
 
     /// <summary>Play an "Up Next" bumper (inputs + filter graph from <see cref="Bumper.Build"/>).</summary>
-    private async Task RunBumper(List<string> bumperArgs, double tsOffsetSeconds, bool useHw, CancellationToken ct)
+    private async Task RunBumper(List<string> bumperArgs, StreamClock clock, FfmpegProgress progress, bool useHw, CancellationToken ct)
     {
         var args = HwInit(useHw);
         var graph = bumperArgs.ToList();
@@ -620,13 +640,14 @@ public class QuasiTvController : ControllerBase
 
         args.AddRange(graph);
         args.AddRange(new[] { "-map", "[bv]", "-map", "[ba]" });
-        args.AddRange(EncoderArgs(useHw, tsOffsetSeconds));
-        await Pump(args, ct).ConfigureAwait(false);
+        args.AddRange(EncoderArgs(useHw, clock.StreamSeconds));
+        await Pump(args, progress, ct).ConfigureAwait(false);
     }
 
     private static List<string> HwInit(bool useHw)
     {
         var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin" };
+        args.AddRange(FfmpegProgress.Args);
         if (useHw)
         {
             args.AddRange(new[] { "-init_hw_device", $"vaapi=va:{Config.VaapiDevice}", "-filter_hw_device", "va" });
@@ -663,7 +684,7 @@ public class QuasiTvController : ControllerBase
         return args;
     }
 
-    private async Task Pump(List<string> args, CancellationToken ct)
+    private async Task Pump(List<string> args, FfmpegProgress progress, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(_mediaEncoder.EncoderPath)
         {
@@ -680,7 +701,7 @@ public class QuasiTvController : ControllerBase
         using var proc = new Process { StartInfo = psi };
         proc.ErrorDataReceived += (_, e) =>
         {
-            if (!string.IsNullOrWhiteSpace(e.Data))
+            if (!string.IsNullOrWhiteSpace(e.Data) && !progress.Read(e.Data))
             {
                 _logger.LogWarning("QuasiTV ffmpeg: {Line}", e.Data);
             }
